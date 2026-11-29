@@ -120,6 +120,14 @@ workscope begin --replace --allow AGENTS.md --allow src
 
 状態保存先をGitから除外するには、利用者が `.gitignore` に `/.workscope/` を追加してください。CLIは自動変更しません。`--json` では標準出力にJSONオブジェクト1件を出力します。記録成功は0、記録不能は2、引数の誤りは64で終了します。
 
+配布ツールが独自の規則でファイルを集める場合は、配布物からも開始記録を除外してください。たとえば、GitルートにあるVS Code拡張機能を `.vscodeignore` 方式で梱包する場合は、拡張機能のルートの `.vscodeignore` に次の1行を追加します。
+
+```text
+.workscope/**
+```
+
+開始記録を残したまま、拡張機能のルートで `vsce ls` を実行し、収録予定の一覧に `.workscope/` 配下のファイルがないことを確認します。作成済みのVSIXもZIPとして開き、`extension/.workscope/` 配下にファイルがないことを確認できます。手元の記録は引き続き `workscope check` に使えます。名前付きの記録は開始時と同じ `--task` を指定してください。
+
 ## 開始後に無視対象となったファイルを照合する
 
 開始時に記録した未追跡ファイルを作業中に `.gitignore` へ追加すると、通常の `check` は `coverage_changed`・終了コード2を返します。対象を `--allow` で許容していても、読み取り範囲は広がりません。
