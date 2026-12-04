@@ -320,7 +320,9 @@ func BeginWithOptions(dir string, names []string, replace bool, task string, opt
 			return r.extend(names, allow, task, options.Reason, previous, &result)
 		}
 		if previous.data != nil && !replace {
-			return fail("baseline_exists", "開始記録が既にあります。取り直す場合は --replace を指定してください。", stateName+"/"+RecordName(task))
+			return fail("baseline_exists", "開始記録が既にあります。別の作業を始める場合は --task <新しい名前> を指定してください。"+
+				"同じ作業で許容範囲を追加する場合は --extend --allow <パス> --reason <理由> を使い、名前付きの記録には元の --task を付けてください。"+
+				"保存済みの記録は workscope list で確認できます。開始状態を取り直す場合だけ --replace を指定してください。", stateName+"/"+RecordName(task))
 		}
 		snapshot, err := r.stableSnapshot(nil)
 		if snapshot.Submodules != nil {
