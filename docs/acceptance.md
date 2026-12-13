@@ -2,6 +2,16 @@
 
 [要件定義書の受入条件](requirements.md#6-受入条件)を、Goの自動テストとビルド済み実行ファイルの確認へ対応付ける。要件文書は元の定義を保持し、開発状況は[開発計画](development-plan.md)で管理する。
 
+## 大小文字のみの改名検出と角括弧を含むパスの個別指定（2026-12-13、Issue #18・#19）
+
+[Issue #18](https://github.com/shouhon/workscope/issues/18)と[Issue #19](https://github.com/shouhon/workscope/issues/19)を採用し、Windowsでの大小文字だけの改名を削除と追加として検出し、`--allow` と `--include-ignored` で角括弧 `[]` を含むパスをパターン展開せずに個別指定できるようにした。機能追加としてCLI版を `0.13.3` から `0.14.0` へ更新した。保存・JSON形式（`schema_version: 1`）、既存の保護境界、`*`・`?` の拒否は維持する。
+
+- 基点は `5ce9ec927713e2c7c5d0fe5d9d8ecc1f2202af3b`。必須検証 `pwsh -NoProfile -File ./scripts/verify.ps1` とミューテーションテスト `pwsh -NoProfile -File ./scripts/test-mutation.ps1`（変異6件すべて検出）を実行し、成功した。
+- 整形、`go vet`、全Goテスト（`internal/baseline`・`internal/cli`）、Windowsビルド、版表示（`workscope 0.14.0`）、総合・個別ヘルプ、通常・worktreeの実行ファイル受入確認、Release判定・公開保護の検査が成功した。ローカル実行ファイル `dist/workscope.exe` のSHA-256は `C6DDEEAB5CAA3CFA24A245A8EB41674BB8CE8C5E17A62E2118C5E53AD1085525`。
+- `TestWindowsUntrackedCaseOnlyRenameDetected`、`TestWindowsParentDirectoryAndTrackedCaseOnlyRenameDetected`、`TestWindowsDanglingSymlinkAndIgnoredCaseRename`、`TestCLIWindowsCaseOnlyRenameDetected`、`scripts/acceptance.ps1`（通常・worktree）で、範囲外未追跡ファイルの大小文字改名（`out_of_scope`・1）、範囲内改名（`within_scope`・0、変更一覧に削除と追加を保持）、実名不変時の `--allow` 表記揺れでの非誤検出、親ディレクトリ・追跡済みファイル（`git mv` と作業ツリーのみ）・壊れたシンボリックリンク・`--include-ignored` での改名検出を確認した。
+- `TestBracketPathsAllowedLiterallyWithoutPatternExpansion`、`TestBracketPathsWorkWithExtendAndIncludeIgnored`、`TestCLIBracketPathsInBeginExtendAndIncludeIgnored`、`TestHelpMentionsBracketPathsAndWildcardRestrictions`、`scripts/acceptance.ps1`（通常・worktree）で、`app/[id]/page.ts` に対する `begin --allow`、`begin --extend`、`check --include-ignored` の成功、`app/i/page.ts` がパターン展開されず範囲外になること、`*`・`?`・未記録ファイル・ディレクトリ・ルート外・管理領域の64拒否、開始記録の保持とヘルプ表示を確認した。
+- 外部依存は追加していない。
+
 ## 許容パスの参照失敗と引数誤りの分離（2026-11-19、Issue #13）
 
 [Issue #13](https://github.com/shouhon/workscope/issues/13)を採用し、`begin`・`begin --extend` の `--allow` 確認で、形式不正・禁止領域・リンクやファイル配下（`invalid_allow`・64）と、`Lstat`（`fs.ErrNotExist` 以外）・実名取得の参照失敗（`unreadable_path`・2）を分離した。機械判定用コードと終了コードの分類変更により、CLI版を `0.12.1` から `0.13.0` へ更新した。保存・JSON形式（`schema_version: 1`）と未作成パス（`future`）の扱い、既存記録と保護境界は維持する。

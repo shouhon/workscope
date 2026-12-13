@@ -131,20 +131,18 @@ func withinScope(name string, allowed []Allowed) bool {
 func (result *Result) compare(record Record, current snapshot) {
 	before := map[string]Entry{}
 	after := map[string]Entry{}
-	names := map[string]string{}
+	names := map[string]bool{}
 	for _, entry := range record.Files {
-		key := pathKey(entry.Path)
-		before[key], names[key] = entry, entry.Path
+		before[entry.Path], names[entry.Path] = entry, true
 	}
 	for _, entry := range current.Files {
-		key := pathKey(entry.Path)
-		after[key], names[key] = entry, entry.Path
+		after[entry.Path], names[entry.Path] = entry, true
 	}
-	for key, name := range names {
+	for name := range names {
 		unknown := false
 		for _, issue := range current.Issues {
 			// 親リンクの配下を読めなくても、安全に取得したリンク自体は比較できる。
-			if issue.Code == "unsafe_parent" && samePath(name, issue.Path) && after[key].Kind != "" {
+			if issue.Code == "unsafe_parent" && samePath(name, issue.Path) && after[name].Kind != "" {
 				continue
 			}
 			if issue.Path == "" || beneath(name, issue.Path) {
@@ -155,7 +153,7 @@ func (result *Result) compare(record Record, current snapshot) {
 		if unknown {
 			continue
 		}
-		old, now := before[key], after[key]
+		old, now := before[name], after[name]
 		if old.Kind == "" {
 			old.Kind = "missing"
 		}
@@ -184,15 +182,15 @@ func (result *Result) compare(record Record, current snapshot) {
 		}
 	}
 	oldIndex, newIndex := groupIndex(record.Index), groupIndex(current.Index)
-	indexNames := map[string]string{}
-	for key, entries := range oldIndex {
-		indexNames[key] = entries[0].Path
+	indexNames := map[string]bool{}
+	for name := range oldIndex {
+		indexNames[name] = true
 	}
-	for key, entries := range newIndex {
-		indexNames[key] = entries[0].Path
+	for name := range newIndex {
+		indexNames[name] = true
 	}
-	for key, name := range indexNames {
-		old, now := oldIndex[key], newIndex[key]
+	for name := range indexNames {
+		old, now := oldIndex[name], newIndex[name]
 		if reflect.DeepEqual(old, now) {
 			continue
 		}
@@ -226,8 +224,7 @@ func (result *Result) compare(record Record, current snapshot) {
 func groupIndex(entries []IndexEntry) map[string][]IndexEntry {
 	groups := map[string][]IndexEntry{}
 	for _, entry := range entries {
-		key := pathKey(entry.Path)
-		groups[key] = append(groups[key], entry)
+		groups[entry.Path] = append(groups[entry.Path], entry)
 	}
 	return groups
 }

@@ -20,8 +20,8 @@ func (r *repository) includeIgnoredPaths(names []string, previous []Entry) ([]st
 	}
 	selected := map[string]bool{}
 	for _, name := range names {
-		if name == "" || !utf8.ValidString(name) || strings.ContainsAny(name, "\x00*?[]:") || !filepath.IsLocal(filepath.FromSlash(name)) {
-			return nil, invalid("--include-ignored には開始記録にあるファイルのルート相対パスを指定してください。ワイルドカードやルート外は指定できません。", name)
+		if name == "" || !utf8.ValidString(name) || strings.ContainsAny(name, "\x00*?:") || !filepath.IsLocal(filepath.FromSlash(name)) {
+			return nil, invalid("--include-ignored には開始記録にあるファイルのルート相対パスを指定してください。ワイルドカード（*・?）やルート外は指定できません。", name)
 		}
 		name = filepath.ToSlash(filepath.Clean(filepath.FromSlash(name)))
 		if r.protected(name) {

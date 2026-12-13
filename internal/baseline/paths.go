@@ -71,8 +71,8 @@ func (r *repository) normalizeAllow(names []string) ([]Allowed, error) {
 func (r *repository) normalizeAllowWith(names []string, lookupActual func(string) (string, error)) ([]Allowed, error) {
 	allowed := []Allowed{}
 	for _, name := range names {
-		if name == "" || !utf8.ValidString(name) || strings.ContainsAny(name, "\x00*?[]") || !filepath.IsLocal(filepath.FromSlash(name)) || strings.Contains(name, ":") {
-			return nil, invalid("--allow にはワイルドカードを含まないルート相対パスを指定してください。", name)
+		if name == "" || !utf8.ValidString(name) || strings.ContainsAny(name, "\x00*?") || !filepath.IsLocal(filepath.FromSlash(name)) || strings.Contains(name, ":") {
+			return nil, invalid("--allow にはワイルドカード（*・?）を含まないルート相対パスを指定してください。", name)
 		}
 		name = filepath.ToSlash(filepath.Clean(filepath.FromSlash(name)))
 		if r.protected(name) {

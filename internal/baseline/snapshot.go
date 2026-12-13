@@ -43,6 +43,16 @@ func (r *repository) readEntry(name string) (Entry, error) {
 	if err != nil {
 		return entry, fail("unreadable_path", "対象を読み取れません。", name)
 	}
+	exact, err := exactRelPath(r.root, name)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return entry, fail("snapshot_changed", "読み取り中に対象が変化しました。", name)
+		}
+		return entry, fail("unreadable_path", "対象の実名を確認できません。", name)
+	}
+	if !exact {
+		return entry, nil
+	}
 	switch {
 	case before.Mode()&os.ModeSymlink != 0:
 		entry.Kind = "symlink"
@@ -101,6 +111,7 @@ func (r *repository) collect(previous []Entry) (snapshot, error) {
 		return s, err
 	}
 	tracked := map[string]bool{}
+	indexKeys := map[string]bool{}
 	for _, entry := range s.Index {
 		if r.protected(entry.Path) {
 			continue
@@ -112,6 +123,7 @@ func (r *repository) collect(previous []Entry) (snapshot, error) {
 			continue
 		}
 		tracked[entry.Path] = true
+		indexKeys[pathKey(entry.Path)] = true
 	}
 	for _, name := range s.Submodules {
 		s.Issues = append(s.Issues, Issue{Code: "unsupported_submodule", Message: "サブモジュールは判定対象外のため、完全な記録・照合はできません。", Path: name})
@@ -160,7 +172,7 @@ func (r *repository) collect(previous []Entry) (snapshot, error) {
 			s.Issues = append(s.Issues, describeError(err))
 			continue
 		}
-		entries[pathKey(name)] = entry
+		entries[name] = entry
 		r.progress.file(entry)
 	}
 	// 同じ深さのディレクトリ直下をまとめて check-ignore へ渡し、無視された配下へは進入しない。
@@ -205,7 +217,7 @@ func (r *repository) collect(previous []Entry) (snapshot, error) {
 					candidates = append(candidates, name+"/")
 					continue
 				}
-				if _, exists := entries[pathKey(name)]; exists {
+				if _, exists := entries[name]; exists {
 					continue
 				}
 				candidates = append(candidates, name)
@@ -237,9 +249,9 @@ func (r *repository) collect(previous []Entry) (snapshot, error) {
 				s.Issues = append(s.Issues, Issue{Code: "snapshot_changed", Message: "列挙中に対象が削除されました。", Path: name})
 				continue
 			}
-			entries[pathKey(name)] = entry
+			entries[name] = entry
 			r.progress.file(entry)
-			if !tracked[name] {
+			if !indexKeys[pathKey(name)] {
 				s.Changes = append(s.Changes, GitChange{name, "??"})
 			}
 		}

@@ -223,7 +223,7 @@ func TestAllowNormalizationAndRejection(t *testing.T) {
 	if beneath("src2/file", "src") || !beneath("src/file", "src") {
 		t.Fatal("ディレクトリ境界が不正です")
 	}
-	for _, name := range []string{"", "../outside", ".git", ".git/config", ".workscope/baseline.json", "src/*", "src/?", "src/[a]", dir, "tracked.txt/child", "new/../../outside"} {
+	for _, name := range []string{"", "../outside", ".git", ".git/config", ".workscope/baseline.json", "src/*", "src/?", dir, "tracked.txt/child", "new/../../outside"} {
 		result, code := Begin(dir, []string{name}, false, "")
 		if code != 64 || result.Status != "invalid_arguments" {
 			t.Errorf("%q を拒否しませんでした: %d %+v", name, code, result)

@@ -1,4 +1,4 @@
-#requires -Version 7.0
+﻿#requires -Version 7.0
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -721,7 +721,60 @@ public static class WorkscopeTrustAcceptance {
         $ignoredHelp = Invoke-Captured $binaryExecutable $binaryOnly @('check', '--help')
         Assert-Acceptance ($ignoredHelp.Code -eq 0 -and $ignoredHelp.Text.Contains('--include-ignored') -and
             $ignoredHelp.Text.Contains('ディレクトリ全体・未記録の対象') -and
+            $ignoredHelp.Text.Contains('角括弧 [] を含むパス') -and
             $ignoredHelp.Text.Contains('開始記録のID・日時・ハッシュ・許容範囲は保持')) '実行ファイルだけで明示照合の手順と制約を取得できません。'
+
+        # Windowsの大小文字のみの改名を検出し、許容パス入力の表記揺れとは区別する（Issue #18）。
+        Write-Fixture $directory 'casecheck/Widget.ts' 'export const id = 1'
+        $caseOutsideTask = '大小文字改名-範囲外'
+        $caseInsideTask = '大小文字改名-範囲内'
+        $null = Invoke-JSON $subdirectory @('begin', '--task', $caseOutsideTask, '--allow', 'other.md', '--no-progress') 0 'recorded'
+        $null = Invoke-JSON $subdirectory @('begin', '--task', $caseInsideTask, '--allow', 'CASECHECK/WIDGET.TS', '--no-progress') 0 'recorded'
+        $caseUnchanged = Invoke-JSON $subdirectory @('check', '--task', $caseInsideTask, '--no-progress') 0 'within_scope'
+        Assert-Acceptance ($caseUnchanged.Data.changes_since_begin.Count -eq 0) "$mode で実名不変なのに --allow の大小文字違いで差分が出ました。"
+        Rename-Item -LiteralPath (Join-Path $directory 'casecheck/Widget.ts') -NewName 'widget.ts'
+        $caseOutside = Invoke-JSON $subdirectory @('check', '--task', $caseOutsideTask, '--no-progress') 1 'out_of_scope'
+        Assert-Acceptance ($caseOutside.Data.out_of_scope_changes.Count -eq 2 -and
+            $caseOutside.Data.out_of_scope_changes[0].path -ceq 'casecheck/Widget.ts' -and
+            $caseOutside.Data.out_of_scope_changes[0].kind -ceq 'deleted' -and
+            $caseOutside.Data.out_of_scope_changes[1].path -ceq 'casecheck/widget.ts' -and
+            $caseOutside.Data.out_of_scope_changes[1].kind -ceq 'added') "$mode で範囲外の大小文字改名を検出できません。"
+        $caseInside = Invoke-JSON $subdirectory @('check', '--task', $caseInsideTask, '--no-progress') 0 'within_scope'
+        Assert-Acceptance ($caseInside.Data.changes_since_begin.Count -eq 2 -and
+            $caseInside.Data.out_of_scope_changes.Count -eq 0) "$mode で範囲内の大小文字改名の扱いが不正です。"
+
+        # 角括弧を含む実在パスをパターン展開せず --allow / --extend / --include-ignored で個別指定する（Issue #19）。
+        Write-Fixture $directory 'app/[id]/page.ts' 'sample'
+        Write-Fixture $directory 'app/i/page.ts' 'other'
+        $bracketTask = '角括弧パス'
+        $bracketExtendTask = '角括弧パス-拡張'
+        $null = Invoke-JSON $subdirectory @('begin', '--task', $bracketTask, '--allow', 'app/[id]/page.ts', '--no-progress') 0 'recorded'
+        $null = Invoke-JSON $subdirectory @('begin', '--task', $bracketExtendTask, '--allow', '.gitignore', '--no-progress') 0 'recorded'
+        $bracketExtended = Invoke-JSON $subdirectory @('begin', '--extend', '--task', $bracketExtendTask, '--allow', 'app/[id]/page.ts', '--reason', '対象を追加', '--no-progress') 0 'extended'
+        Assert-Acceptance ($bracketExtended.Data.scope_extensions.Count -eq 1 -and
+            $bracketExtended.Data.scope_extensions[0].allow[0].path -ceq 'app/[id]/page.ts') "$mode で角括弧パスの --extend に失敗しました。"
+        Write-Fixture $directory 'app/[id]/page.ts' 'updated'
+        $bracketInside = Invoke-JSON $subdirectory @('check', '--task', $bracketTask, '--no-progress') 0 'within_scope'
+        Assert-Acceptance ($bracketInside.Data.changes_since_begin.Count -eq 1 -and
+            $bracketInside.Data.out_of_scope_changes.Count -eq 0) "$mode で角括弧パスの範囲内変更を判定できません。"
+        Write-Fixture $directory 'app/i/page.ts' 'outside'
+        $bracketOutside = Invoke-JSON $subdirectory @('check', '--task', $bracketTask, '--no-progress') 1 'out_of_scope'
+        Assert-Acceptance ($bracketOutside.Data.out_of_scope_changes.Count -eq 1 -and
+            $bracketOutside.Data.out_of_scope_changes[0].path -ceq 'app/i/page.ts') "$mode で角括弧がパターン展開されました。"
+        $ignoreText = [System.IO.File]::ReadAllText((Join-Path $directory '.gitignore'))
+        Write-Fixture $directory '.gitignore' ($ignoreText + "`n/app/`n")
+        $before = Get-ProtectedState $directory
+        $bracketCoverage = Invoke-JSON $subdirectory @('check', '--task', $bracketExtendTask, '--no-progress') 2 'unknown'
+        Assert-Acceptance ($bracketCoverage.Data.issues[0].code -ceq 'coverage_changed') "$mode で角括弧パスの無視変化を検出できません。"
+        $bracketRecheck = Invoke-JSON $subdirectory @('check', '--task', $bracketExtendTask,
+            '--include-ignored', 'app/[id]/page.ts', '--include-ignored', 'app/i/page.ts', '--no-progress') 1 'out_of_scope'
+        Assert-Acceptance ($bracketRecheck.Data.out_of_scope_changes.Count -eq 1 -and
+            $bracketRecheck.Data.out_of_scope_changes[0].path -ceq 'app/i/page.ts' -and
+            $before -ceq (Get-ProtectedState $directory)) "$mode で角括弧パスの --include-ignored 再照合か状態保持が不正です。"
+        foreach ($badWildcard in @('app/[id]/*.ts', 'app/[id]/?.ts')) {
+            $null = Invoke-JSON $subdirectory @('begin', '--task', '角括弧拒否確認', '--allow', $badWildcard, '--no-progress') 64 'invalid_arguments'
+            $null = Invoke-JSON $subdirectory @('check', '--task', $bracketExtendTask, '--include-ignored', $badWildcard, '--no-progress') 64 'invalid_arguments'
+        }
 
         Write-Fixture $directory '.workscope/baseline.json' '{'
         $before = Get-ProtectedState $directory
