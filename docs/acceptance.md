@@ -2,6 +2,16 @@
 
 [要件定義書の受入条件](requirements.md#6-受入条件)を、Goの自動テストとビルド済み実行ファイルの確認へ対応付ける。要件文書は元の定義を保持し、開発状況は[開発計画](development-plan.md)で管理する。
 
+## HEAD変更診断での開始時・照合時HEADの表示（2026-12-19、Issue #24）
+
+[Issue #24](https://github.com/shouhon/workscope/issues/24)を採用し、`check` および `begin --extend` の `head_changed` 診断で、`--verbose` 指定時のみ比較に使った開始時と照合時の完全なHEADコミットIDを確認できるようにした。診断表示の改善としてCLI版を `0.14.0` から `0.14.1` へ更新した。保存・JSON形式（`schema_version: 1`）、`--verbose` なしの通常出力・`details` 省略、判定・終了コード2・件数の扱い、既存記録とGit状態の非破壊性は維持する。
+
+- 基点は `40899e328be9e6b9d194a65d141ec2eaaadea766`。必須検証 `pwsh -NoProfile -File ./scripts/verify.ps1` とミューテーションテスト `pwsh -NoProfile -File ./scripts/test-mutation.ps1`（変異6件すべて検出）を実行し、成功した。
+- 整形、`go vet`、全Goテスト（`internal/baseline`・`internal/cli`）、Windowsビルド、版表示（`workscope 0.14.1`）、総合・個別ヘルプ、通常・worktreeの実行ファイル受入確認、Release判定・公開保護の検査が成功した。ローカル実行ファイル `dist/workscope.exe` のSHA-256は `B2164EB17C525E04EFF08D2EEF51E4243A8BDDA71A295C939DD01DC699112F68`。
+- `TestFormatDiagnosticHeadAndDetails`、`TestCheckHeadChangedDetailsAndUnbornTransitions`、`TestExtendHeadChangedIncludesDetails` で、SHA-1（40桁）・SHA-256（64桁）・初回コミット前（未作成）・形式外値（未取得）の区別、別ファイルコミット・初回コミット前からの遷移・未作成HEADブランチへの切替、`begin --extend` 時の `head_changed` 詳細、ブランチ名・コミット本文・リモートURL・ファイル内容の非漏洩、開始記録・インデックス・Git設定の不変を確認した。
+- `TestCLIHeadChangedVerboseDetailsAndDefaultOutputPreserved`、`TestCLIHeadChangedFromUnbornRepo`、`TestHelpMentionsHeadChangedVerboseDetails`、`scripts/acceptance.ps1`（通常・worktree）で、通常表示・`--json`・`--json-summary` × `--verbose` 有無・`--no-progress` における `--verbose` 時の両HEAD表示と非 `--verbose` 時の非表示、終了コード2・`unknown`・`coverage.complete=false`・要約件数 `null`、バイナリ単体ヘルプの案内、全状態ファイルの不変を確認した。
+- 外部依存は追加していない。
+
 ## 大小文字のみの改名検出と角括弧を含むパスの個別指定（2026-12-13、Issue #18・#19）
 
 [Issue #18](https://github.com/shouhon/workscope/issues/18)と[Issue #19](https://github.com/shouhon/workscope/issues/19)を採用し、Windowsでの大小文字だけの改名を削除と追加として検出し、`--allow` と `--include-ignored` で角括弧 `[]` を含むパスをパターン展開せずに個別指定できるようにした。機能追加としてCLI版を `0.13.3` から `0.14.0` へ更新した。保存・JSON形式（`schema_version: 1`）、既存の保護境界、`*`・`?` の拒否は維持する。

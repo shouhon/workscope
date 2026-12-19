@@ -235,3 +235,14 @@ Gitの状態取得はこれらの仕様に基づく。作業開始時の記録�
 - `*`、`?`、NUL、ルート外、Git管理領域、状態保存先、未記録の対象やディレクトリ全体の `--include-ignored` 指定は従来どおり64で拒否する。保存・JSON形式（`schema_version: 1`）、既存記録の保持、リンク先をたどらない境界を維持する。
 
 受入確認では、一時リポジトリの通常の作業ディレクトリとworktreeで、範囲外・範囲内の未追跡ファイル改名、親ディレクトリと追跡済みファイルの改名、実名不変時の非誤検出、`app/[id]/page.ts` の `begin`・`--extend`・`--include-ignored` とパターン非展開、`*`・`?` の拒否維持を確認する。
+
+## 20. 追加要件：HEAD変更診断での開始時・照合時HEADの表示
+
+[Issue #24](https://github.com/shouhon/workscope/issues/24)に対応し、`head_changed` 発生時に開始記録の内部形式へ依存せず比較元・比較先のコミットIDを確認できるようにする。
+
+- `check` および `begin --extend` で `head_changed` が発生したとき、`--verbose` 指定時のみ通常表示の詳細欄および両JSONの `issues[].details` に、比較に使った開始時のHEADと照合時のHEADを表示する。
+- コミットIDは比較時点の完全な16進ID（SHA-1の40桁・SHA-256の64桁）を表示し、ブランチ名・コミット本文・リモートURL・ファイル内容・パスは出さない。初回コミット前は未作成と明示し、形式外や未取得の値からIDを推測しない。表示用に履歴の再走査や外部通信を追加しない。
+- `--verbose` なしではコミットIDを出さず、既存の通常出力・JSON契約（`details` 省略）・`unknown`・`coverage.complete=false`・件数・終了コード2を維持する。許容パスと変更ファイルに重なりがなくても成功にせず、開始記録・作業ファイル・Git状態を変更しない。
+- `head_changed` の診断と `begin --help`・`check --help` で、`--verbose` により両HEADを確認できることを案内する。
+
+受入確認では、一時リポジトリの通常の作業ディレクトリとworktreeで、別ファイルのコミットによる `head_changed`、初回コミット前からの変化、未作成HEADへの切替、`begin --extend` の `head_changed` について、通常表示・詳細JSON・要約JSONの `--verbose` 有無、機密情報の非漏洩、開始記録・対象・Git状態の保持を確認する。

@@ -54,8 +54,8 @@ check --include-ignored <ファイル> は、開始後に無視対象となっ�
 list は保存済みの開始記録を一覧する。現在の変更の照合は check で行う。
 終了コード: 0=記録成功・範囲外の変更なし、1=範囲外の変更あり、2=判定不能、64=引数の誤り。
 begin は記録成功で0、記録不能で2、引数の誤りで64を返す。1はcheckの範囲外検出だけに使う。
-Gitの失敗時は操作・原因・次の対処を表示する。--verbose で伏字済みの詳細を表示する。
---json --verbose では issues[].details に詳細を含める。通常はこの項目を省略する。
+Gitの失敗やHEAD変更・参照失敗時は原因と次の対処を表示する。--verbose で詳細を表示する。
+--json / --json-summary と --verbose の併用では issues[].details に詳細を含める。通常はこの項目を省略する。
 --json-summary は変更の明細を省き、判定・照合範囲・件数・問題をJSONで返す。
 完全に照合できない総件数はnull、確認できた変更件数は observed_counts に下限として示す。
 --json と --json-summary は併用できない。
@@ -85,7 +85,7 @@ const beginHelp = `workscope begin - 作業開始時の状態と許容範囲を�
   --json-summary  変更の明細を省き、判定・件数・問題をJSONで返す。--json と併用不可。
   --trust-repository <絶対パス>  信頼するGitルート1件を、この実行だけGitへ渡す。
                    所有者と内容を事前に確認する。恒久設定や開始記録には保存しない。
-  --verbose       診断の詳細を表示する。--json では issues[].details に含める。
+  --verbose       診断の詳細を表示する。--json・--json-summary では issues[].details に含める。
   --no-progress   定期的な進捗と終了時の進捗だけを省略する。診断は維持する。
 
 使用例:
@@ -101,6 +101,7 @@ const beginHelp = `workscope begin - 作業開始時の状態と許容範囲を�
 追加履歴は check と両JSONでも確認できる。追加前の編集は開始前の変更へ移さない。
 追加時点ですでに変更のあるパスも履歴に残す。追加前にその範囲の変更が許されていた証拠にはならない。
 HEAD変更、破損、読取不能、保存失敗・競合では追加せず、元の記録を保持する。
+HEAD変更時は --verbose で開始時と照合時の完全なコミットIDを確認できる。
 通常の空の .workscope はそのまま利用する。追加の指定や退避は不要。
 隠し項目を含む別用途の内容、リンク、読取不能、保存中の競合があれば停止する。
 開始点は今回の begin の時点であり、以前の編集を後付けで検証する記録は作れない。
@@ -130,7 +131,7 @@ const checkHelp = `workscope check - 開始記録と現在の状態を照合す�
   --json-summary  変更の明細を省き、判定・件数・問題をJSONで返す。--json と併用不可。
   --trust-repository <絶対パス>  信頼するGitルート1件を、この実行だけGitへ渡す。
                   begin の指定は保存されないため、check でも指定する。
-  --verbose      Git診断の詳細を表示する。--json では issues[].details に含める。
+  --verbose      診断の詳細を表示する。--json・--json-summary では issues[].details に含める。
   --no-progress  定期的な進捗と終了時の進捗だけを省略する。診断は維持する。
   --include-ignored <ファイル>  開始後に無視対象となった記録済みファイルも、この実行だけ照合する。
                   Gitルート相対パスを1件ずつ指定する。繰り返し指定・=形式も使える。
@@ -160,6 +161,7 @@ const checkHelp = `workscope check - 開始記録と現在の状態を照合す�
 コミット前の最終照合とHEAD変更時の対処:
   完全な照合には開始時と同じHEADが必要。通常はコミット前に最終の check を行う。
   head_changed は unknown・coverage.complete=false・終了コード2。この実行では完全照合できていない。
+  --verbose を付けると開始時と照合時の完全なコミットIDを確認できる（初回コミット前や未取得は区別）。
   開始記録を保持し、以前の照合結果を現在の状態の成功結果として扱わない。
   変更後のコミットと対象差分を別途確認し、今回の完全照合が未確認であることを残す。
   編集後の begin --replace で、今回の変更を検証済みにしない。

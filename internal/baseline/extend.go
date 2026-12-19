@@ -39,7 +39,11 @@ func (r *repository) extend(names []string, proposed []Allowed, task, reason str
 		return &failure{issue: current.Issues[0]}
 	}
 	if current.Head != record.Head {
-		return fail("head_changed", "開始時からHEADが変わったため許容範囲を追加できません。元の開始記録は保持します。", "")
+		return &failure{issue: Issue{
+			Code:    "head_changed",
+			Message: "開始時からHEADが変わったため許容範囲を追加できません。元の開始記録は保持します。開始時と照合時のHEADは --verbose で確認できます。",
+			Details: headChangedDetails(record.Head, current.Head),
+		}}
 	}
 	r.progress.stage("許容範囲の再確認")
 	confirmed, err := r.normalizeAllow(names)

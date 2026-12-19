@@ -1,4 +1,4 @@
-#requires -Version 7.0
+﻿#requires -Version 7.0
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -18,7 +18,7 @@ function Assert-TrustRecoveryAdvice([string] $Text) {
 }
 
 function Assert-HeadChangeAdvice([string] $Text) {
-    foreach ($needed in @('完全な照合には開始時と同じHEADが必要', 'コミット前に最終の check', '開始記録を保持', '以前の照合結果を現在の状態の成功結果として扱わ', 'コミットと対象差分を別途確認', 'この実行では完全照合できていない', '編集後の begin --replace')) {
+    foreach ($needed in @('完全な照合には開始時と同じHEADが必要', 'コミット前に最終の check', '開始記録を保持', '以前の照合結果を現在の状態の成功結果として扱わ', 'コミットと対象差分を別途確認', 'この実行では完全照合できていない', '編集後の begin --replace', '--verbose')) {
         Assert-Acceptance ($Text.Contains($needed)) "HEAD変更時の案内がありません: $needed"
     }
 }
@@ -473,26 +473,45 @@ public static class WorkscopeTrustAcceptance {
         Assert-Acceptance ($response.Code -eq 1 -and (Test-Progress $response.Error) -and $response.Text.Contains('範囲外の変更: 4件') -and $response.Text.Contains('開始前からあった変更: 2件')) "$mode の日本語表示が不正です。"
         Assert-Acceptance ($before -ceq (Get-ProtectedState $directory)) "$mode の照合が対象・Git状態・開始記録を変更しました。"
 
+        $headBeforeCommit = Invoke-FixtureGit $directory @('rev-parse', '--verify', 'HEAD')
         $null = Invoke-FixtureGit $directory $commit
+        $headAfterCommit = Invoke-FixtureGit $directory @('rev-parse', '--verify', 'HEAD')
+        Assert-Acceptance ($headBeforeCommit -cne $headAfterCommit) "$mode のHEAD変更を準備できませんでした。"
         $before = Get-ProtectedState $directory
         foreach ($noProgress in @($false, $true)) {
             $headArguments = @('check')
             if ($noProgress) { $headArguments += '--no-progress' }
             $unknown = Invoke-JSON $subdirectory $headArguments 2 'unknown'
-            Assert-Acceptance (-not $unknown.Data.coverage.complete -and 'head_changed' -cin $unknown.Data.issues.code -and $unknown.Data.out_of_scope_changes.Count -gt 0) "$mode の判定不能と範囲外の併記が不正です。"
-            Assert-HeadChangeAdvice ($unknown.Data.issues | Where-Object code -CEQ 'head_changed').message
+            $headIssue = $unknown.Data.issues | Where-Object code -CEQ 'head_changed'
+            Assert-Acceptance (-not $unknown.Data.coverage.complete -and 'head_changed' -cin $unknown.Data.issues.code -and $unknown.Data.out_of_scope_changes.Count -gt 0 -and
+                -not $headIssue.ContainsKey('details') -and -not $unknown.Text.Contains($headBeforeCommit) -and -not $unknown.Text.Contains($headAfterCommit)) "$mode の判定不能と範囲外の併記が不正です。"
+            Assert-HeadChangeAdvice $headIssue.message
             $unknownSummary = Invoke-Summary $subdirectory $headArguments 2 'unknown'
+            $summaryHeadIssue = $unknownSummary.Data.issues | Where-Object code -CEQ 'head_changed'
             Assert-Acceptance ('head_changed' -cin $unknownSummary.Data.issues.code -and
+                -not $summaryHeadIssue.ContainsKey('details') -and
+                -not $unknownSummary.Text.Contains($headBeforeCommit) -and -not $unknownSummary.Text.Contains($headAfterCommit) -and
                 $unknownSummary.Data.counts.preexisting_changes -eq 2 -and
                 $unknownSummary.Data.observed_counts.changes_since_begin -eq $unknown.Data.changes_since_begin.Count -and
                 $unknownSummary.Data.observed_counts.index_changes -eq $unknown.Data.index_changes.Count -and
                 $unknownSummary.Data.observed_counts.out_of_scope_changes -eq $unknown.Data.out_of_scope_changes.Count) "$mode の判定不能の要約で検出済みの件数が失われました。"
-            Assert-HeadChangeAdvice ($unknownSummary.Data.issues | Where-Object code -CEQ 'head_changed').message
+            Assert-HeadChangeAdvice $summaryHeadIssue.message
             $headText = Invoke-Captured $executable $subdirectory $headArguments
-            Assert-Acceptance ($headText.Code -eq 2 -and (Test-CommandStderr $headText.Error 2)) "$mode のHEAD変更時の通常表示が不正です。"
+            Assert-Acceptance ($headText.Code -eq 2 -and (Test-CommandStderr $headText.Error 2) -and
+                -not ($headText.Text + $headText.Error).Contains($headBeforeCommit) -and -not ($headText.Text + $headText.Error).Contains($headAfterCommit)) "$mode のHEAD変更時の通常表示が不正です。"
             Assert-HeadChangeAdvice ($headText.Text + $headText.Error)
+            $wantHeadDetails = "開始時のHEAD: $headBeforeCommit`n  照合時のHEAD: $headAfterCommit"
+            $verboseUnknown = Invoke-JSON $subdirectory ($headArguments + @('--verbose')) 2 'unknown'
+            $verboseHeadIssue = $verboseUnknown.Data.issues | Where-Object code -CEQ 'head_changed'
+            Assert-Acceptance ($verboseHeadIssue.details -ceq $wantHeadDetails -and -not $verboseHeadIssue.details.Contains('受入確認')) "$mode のHEAD変更の詳細JSONが不正です。"
+            $verboseSummary = Invoke-Summary $subdirectory ($headArguments + @('--verbose')) 2 'unknown'
+            $verboseSummaryHeadIssue = $verboseSummary.Data.issues | Where-Object code -CEQ 'head_changed'
+            Assert-Acceptance ($verboseSummaryHeadIssue.details -ceq $wantHeadDetails) "$mode のHEAD変更の要約詳細JSONが不正です。"
+            $verboseText = Invoke-Captured $executable $subdirectory ($headArguments + @('--verbose'))
+            Assert-Acceptance ($verboseText.Code -eq 2 -and (Test-CommandStderr $verboseText.Error 2) -and
+                $verboseText.Text.Contains("開始時のHEAD: $headBeforeCommit") -and $verboseText.Text.Contains("照合時のHEAD: $headAfterCommit")) "$mode のHEAD変更時の詳細通常表示が不正です。"
             if ($noProgress) {
-                Assert-Acceptance (-not $headText.Error.Contains('進捗:')) "$mode の進捗省略が反映されません。"
+                Assert-Acceptance (-not $headText.Error.Contains('進捗:') -and -not $verboseText.Error.Contains('進捗:')) "$mode の進捗省略が反映されません。"
             }
         }
         Assert-Acceptance ($before -ceq (Get-ProtectedState $directory)) "$mode の判定不能時に既存状態を変更しました。"
