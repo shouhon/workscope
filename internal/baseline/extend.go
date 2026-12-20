@@ -12,7 +12,9 @@ func (r *repository) extend(names []string, proposed []Allowed, task, reason str
 		return fail("baseline_missing", "許容範囲を追加する開始記録がありません。同じタスク名で編集前に begin を実行してください。", stateName+"/"+RecordName(task))
 	}
 	var record Record
-	if err := json.Unmarshal(previous.data, &record); err != nil {
+	if previous.record != nil {
+		record = *previous.record
+	} else if err := json.Unmarshal(previous.data, &record); err != nil {
 		return fail("baseline_unreadable", "開始記録を解析できません。", stateName+"/"+RecordName(task))
 	}
 	result.BaselineID = record.ID

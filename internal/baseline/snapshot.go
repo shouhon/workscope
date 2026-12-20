@@ -25,29 +25,35 @@ type snapshot struct {
 	Issues     []Issue
 }
 
-// dirHandle は走査中に開いた親ディレクトリの *os.Root を参照カウントで管理する。
+// dirHandle は走査中に開いた親ディレクトリの *os.Root とディレクトリハンドルを参照カウントで管理する。
 // 配下の読み取りが単一成分のアクセスになり、親リンクへの差し替えも防げる。
 type dirHandle struct {
-	root  *os.Root
-	owned bool
-	refs  atomic.Int32
+	root    *os.Root
+	dirFile *os.File
+	ownRoot bool
+	refs    atomic.Int32
 }
 
-func newDirHandle(root *os.Root, owned bool) *dirHandle {
-	h := &dirHandle{root: root, owned: owned}
+func newDirHandle(root *os.Root, dirFile *os.File, ownRoot bool) *dirHandle {
+	h := &dirHandle{root: root, dirFile: dirFile, ownRoot: ownRoot}
 	h.refs.Store(1)
 	return h
 }
 
 func (h *dirHandle) acquire() {
-	if h != nil && h.owned {
+	if h != nil {
 		h.refs.Add(1)
 	}
 }
 
 func (h *dirHandle) release() {
-	if h != nil && h.owned && h.refs.Add(-1) == 0 && h.root != nil {
-		h.root.Close()
+	if h != nil && h.refs.Add(-1) == 0 {
+		if h.dirFile != nil {
+			h.dirFile.Close()
+		}
+		if h.ownRoot && h.root != nil {
+			h.root.Close()
+		}
 	}
 }
 
@@ -123,7 +129,9 @@ func (r *repository) readEntryAt(fsRoot *os.Root, target, name string, verifiedB
 		if before.Size() != after.Size() || before.ModTime() != after.ModTime() {
 			return entry, fail("snapshot_changed", "読み取り中にファイルが変化しました。", name)
 		}
-		entry.SHA256 = hex.EncodeToString(hasher.Sum(nil))
+		var sum [32]byte
+		hasher.Sum(sum[:0])
+		entry.SHA256 = hex.EncodeToString(sum[:])
 	default:
 		return entry, fail("unsupported_kind", "通常のファイル・ディレクトリ・リンク以外は記録できません。", name)
 	}
@@ -163,10 +171,11 @@ type trackedHit struct {
 }
 
 type dirScanResult struct {
-	handle      *dirHandle
-	candidates  []walkCandidate
-	trackedHits []trackedHit
-	issues      []Issue
+	handle       *dirHandle
+	hasGitignore bool
+	candidates   []walkCandidate
+	trackedHits  []trackedHit
+	issues       []Issue
 }
 
 func (r *repository) scanDir(item dirQueueItem, tracked map[string]bool, inSubmodule func(string) bool) dirScanResult {
@@ -207,14 +216,15 @@ func (r *repository) scanDir(item dirQueueItem, tracked map[string]bool, inSubmo
 			return res
 		}
 		children, readErr := file.ReadDir(-1)
-		file.Close()
 		if readErr != nil {
+			file.Close()
 			subRoot.Close()
 			res.issues = append(res.issues, Issue{Code: "unreadable_directory", Message: "ディレクトリを読み取れません。", Path: item.path})
 			return res
 		}
-		handle = newDirHandle(subRoot, true)
+		handle = newDirHandle(subRoot, file, true)
 		res.handle = handle
+		res.hasGitignore = hasGitignoreChild(children)
 		r.collectDirChildren(item.path, handle, children, tracked, inSubmodule, &res)
 		return res
 	}
@@ -224,11 +234,15 @@ func (r *repository) scanDir(item dirQueueItem, tracked map[string]bool, inSubmo
 		return res
 	}
 	children, readErr := file.ReadDir(-1)
-	file.Close()
 	if readErr != nil {
+		file.Close()
 		res.issues = append(res.issues, Issue{Code: "unreadable_directory", Message: "ディレクトリを読み取れません。", Path: item.path})
 		return res
 	}
+	handle.dirFile = file
+	handle.acquire()
+	res.handle = handle
+	res.hasGitignore = hasGitignoreChild(children)
 	r.collectDirChildren(item.path, handle, children, tracked, inSubmodule, &res)
 	return res
 }
@@ -380,41 +394,56 @@ func (r *repository) collectPass(previous []Entry, needChanges bool, startHead s
 			defer readWG.Done()
 			hasher := sha256.New()
 			buf := make([]byte, 32*1024)
+			nameBuf := make([]byte, 1024)
+			localEntries := make([]Entry, 0, 64)
+			var localIssues []Issue
+			var localChanges []GitChange
 			for job := range jobs {
-				fsRoot := r.fs
-				if job.dir != nil {
-					fsRoot = job.dir.root
+				var (
+					entry   Entry
+					err     error
+					handled bool
+				)
+				if job.verifiedByWalk && job.dir != nil {
+					entry, handled, err = r.readEntryFast(job.dir, job.target, job.name, hasher, buf, nameBuf)
 				}
-				entry, err := r.readEntryAt(fsRoot, job.target, job.name, job.verifiedByWalk, hasher, buf)
+				if !handled {
+					fsRoot := r.fs
+					if job.dir != nil {
+						fsRoot = job.dir.root
+					}
+					entry, err = r.readEntryAt(fsRoot, job.target, job.name, job.verifiedByWalk, hasher, buf)
+				}
 				if job.dir != nil {
 					job.dir.release()
 				}
 				if err != nil {
-					resMu.Lock()
-					workerIssues = append(workerIssues, describeError(err))
-					resMu.Unlock()
+					localIssues = append(localIssues, describeError(err))
 					continue
 				}
 				if job.fromWalkUntracked && entry.Kind == "missing" {
-					resMu.Lock()
-					workerIssues = append(workerIssues, Issue{Code: "snapshot_changed", Message: "列挙中に対象が削除されました。", Path: job.name})
-					resMu.Unlock()
+					localIssues = append(localIssues, Issue{Code: "snapshot_changed", Message: "列挙中に対象が削除されました。", Path: job.name})
 					continue
 				}
-				resMu.Lock()
-				entries[job.name] = entry
+				localEntries = append(localEntries, entry)
 				if job.fromWalkUntracked && !indexKeys[pathKey(job.name)] {
-					workerChanges = append(workerChanges, GitChange{job.name, "??"})
+					localChanges = append(localChanges, GitChange{job.name, "??"})
 				}
-				resMu.Unlock()
 				r.progress.file(entry)
 			}
+			resMu.Lock()
+			for _, entry := range localEntries {
+				entries[entry.Path] = entry
+			}
+			workerIssues = append(workerIssues, localIssues...)
+			workerChanges = append(workerChanges, localChanges...)
+			resMu.Unlock()
 		}()
 	}
 
 	// 同じ深さのディレクトリ直下を並列に列挙し、常駐 check-ignore で無視された配下への進入を避ける。
 	seenByWalk := make(map[string]bool, len(tracked))
-	rootHandle := newDirHandle(r.fs, false)
+	rootHandle := newDirHandle(r.fs, nil, false)
 	queue := []dirQueueItem{{path: ".", parent: rootHandle}}
 	ignoreFailed := false
 	for len(queue) > 0 {
@@ -447,7 +476,10 @@ func (r *repository) collectPass(previous []Entry, needChanges bool, startHead s
 
 		var candidates []walkCandidate
 		var queries []string
-		for _, res := range scanResults {
+		for i, res := range scanResults {
+			if res.handle != nil {
+				checker.registerDir(queue[i].path, res.handle.root, res.hasGitignore)
+			}
 			if len(res.issues) != 0 {
 				s.Issues = append(s.Issues, res.issues...)
 			}
@@ -472,7 +504,7 @@ func (r *repository) collectPass(previous []Entry, needChanges bool, startHead s
 			releaseHandles()
 			break
 		}
-		ignored, err := checker.check(queries)
+		ignored, err := checker.checkBFS(queries)
 		if err != nil {
 			s.Issues = append(s.Issues, describeError(err))
 			ignoreFailed = true

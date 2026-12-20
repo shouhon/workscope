@@ -17,11 +17,16 @@ import (
 )
 
 type repository struct {
-	root     string
-	fs       *os.Root
-	excluded []string
-	progress *progress
-	options  Options
+	root            string
+	gitDir          string
+	commonDir       string
+	fs              *os.Root
+	excluded        []string
+	progress        *progress
+	options         Options
+	indexCacheMu    sync.Mutex
+	lastIndexRaw    []byte
+	lastIndexParsed []IndexEntry
 }
 
 func workerLimit(items int) int {
@@ -133,23 +138,7 @@ func openRepositoryWithOptions(dir string, options Options, observers ...*progre
 		}
 		options.TrustRepository = trusted
 	}
-	var (
-		root       string
-		rootErr    error
-		gitDirs    []string
-		gitDirsErr error
-		openWG     sync.WaitGroup
-	)
-	openWG.Add(2)
-	go func() {
-		defer openWG.Done()
-		root, rootErr = gitLine(dir, progress, options, "rev-parse", "--show-toplevel")
-	}()
-	go func() {
-		defer openWG.Done()
-		gitDirs, gitDirsErr = gitLines(dir, nil, options, 2, "rev-parse", "--path-format=absolute", "--absolute-git-dir", "--git-common-dir")
-	}()
-	openWG.Wait()
+	root, rootErr := gitLine(dir, progress, options, "rev-parse", "--show-toplevel")
 	if rootErr != nil {
 		return nil, failGit("git_failed", "Gitの作業ディレクトリを特定できません。", rootErr)
 	}
@@ -186,39 +175,72 @@ func openRepositoryWithOptions(dir string, options Options, observers ...*progre
 		return nil, fail("root_unreadable", "Gitルートを開けません。", "")
 	}
 	r := &repository{root: root, fs: fs, excluded: []string{".workscope"}, progress: progress, options: options}
-	if gitDirsErr != nil {
-		fs.Close()
-		return nil, failGit("git_metadata_unreadable", "Gitの管理領域を特定できません。", gitDirsErr)
+	var gitDirs []string
+	if gd, cd, ok := resolveGitDirsDirect(root); ok {
+		gitDirs = []string{gd, cd}
+	} else {
+		var gitDirsErr error
+		gitDirs, gitDirsErr = gitLines(dir, nil, options, 2, "rev-parse", "--path-format=absolute", "--absolute-git-dir", "--git-common-dir")
+		if gitDirsErr != nil {
+			fs.Close()
+			return nil, failGit("git_metadata_unreadable", "Gitの管理領域を特定できません。", gitDirsErr)
+		}
 	}
-	for _, name := range gitDirs {
+	resolvedDirs := make([]string, len(gitDirs))
+	for i, name := range gitDirs {
 		name, err = filepath.EvalSymlinks(name)
 		if err != nil {
 			fs.Close()
 			return nil, fail("git_metadata_unreadable", "Gitの管理領域の実体を確認できません。", "")
 		}
+		if abs, absErr := filepath.Abs(name); absErr == nil {
+			name = abs
+		}
+		resolvedDirs[i] = name
 		if rel, err := filepath.Rel(root, name); err == nil && filepath.IsLocal(rel) {
 			r.excluded = append(r.excluded, filepath.ToSlash(rel))
 		}
+	}
+	if len(resolvedDirs) == 2 {
+		r.gitDir = resolvedDirs[0]
+		r.commonDir = resolvedDirs[1]
 	}
 	return r, nil
 }
 
 func (r *repository) headAndIndex() (string, []IndexEntry, error) {
+	head, headOK := readHeadDirect(r.gitDir, r.commonDir)
+	idx, idxOK := r.readIndexDirect()
+	if headOK && idxOK {
+		return head, idx, nil
+	}
+	if headOK {
+		idx, err := r.indexGit()
+		if err != nil {
+			return "", nil, err
+		}
+		return head, idx, nil
+	}
+	if idxOK {
+		head, err := r.headGit()
+		if err != nil {
+			return "", nil, err
+		}
+		return head, idx, nil
+	}
 	var (
-		head    string
 		headErr error
-		idx     []IndexEntry
 		idxErr  error
 		wg      sync.WaitGroup
 	)
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		head, headErr = r.head()
+		head, headErr = r.headGit()
 	}()
 	go func() {
 		defer wg.Done()
-		idx, idxErr = r.index()
+		idx, idxErr = r.indexGit()
 	}()
 	wg.Wait()
 	if headErr != nil {
@@ -231,6 +253,13 @@ func (r *repository) headAndIndex() (string, []IndexEntry, error) {
 }
 
 func (r *repository) head() (string, error) {
+	if head, ok := readHeadDirect(r.gitDir, r.commonDir); ok {
+		return head, nil
+	}
+	return r.headGit()
+}
+
+func (r *repository) headGit() (string, error) {
 	head, err := gitLine(r.root, r.progress, r.options, "rev-parse", "--verify", "HEAD")
 	if err == nil {
 		return head, nil
@@ -262,6 +291,13 @@ func splitNUL(data []byte) ([]string, error) {
 }
 
 func (r *repository) index() ([]IndexEntry, error) {
+	if entries, ok := r.readIndexDirect(); ok {
+		return entries, nil
+	}
+	return r.indexGit()
+}
+
+func (r *repository) indexGit() ([]IndexEntry, error) {
 	data, err := r.git(nil, "ls-files", "--stage", "-z")
 	if err != nil {
 		return nil, failGit("index_unreadable", "インデックスを読み取れません。", err)
@@ -342,6 +378,7 @@ func validGitPath(name string) bool {
 
 type ignoreChecker struct {
 	repo       *repository
+	pure       *pureIgnoreMatcher
 	args       []string
 	cmd        *exec.Cmd
 	diagnostic gitContext
@@ -359,16 +396,26 @@ type ignoreChecker struct {
 func (r *repository) newIgnoreChecker() *ignoreChecker {
 	return &ignoreChecker{
 		repo: r,
+		pure: r.newPureIgnoreMatcher(),
 		args: []string{"check-ignore", "--no-index", "-v", "-n", "-z", "--stdin"},
 	}
 }
 
 func (c *ignoreChecker) prestart() {
+	if c.pure != nil && !c.pure.unsupported {
+		return
+	}
 	c.startWG.Add(1)
 	go func() {
 		defer c.startWG.Done()
 		_ = c.start()
 	}()
+}
+
+func (c *ignoreChecker) registerDir(dir string, root *os.Root, hasGitignore bool) {
+	if c.pure != nil && !c.pure.unsupported {
+		c.pure.registerDirFromRoot(dir, root, hasGitignore)
+	}
 }
 
 func (c *ignoreChecker) start() error {
@@ -412,9 +459,35 @@ func readNULField(r *bufio.Reader) (string, error) {
 }
 
 func (c *ignoreChecker) check(names []string) (map[string]bool, error) {
+	return c.checkWithParents(names, true)
+}
+
+func (c *ignoreChecker) checkBFS(names []string) (map[string]bool, error) {
+	return c.checkWithParents(names, false)
+}
+
+func (c *ignoreChecker) checkWithParents(names []string, checkParents bool) (map[string]bool, error) {
 	ignored := map[string]bool{}
 	if len(names) == 0 {
 		return ignored, nil
+	}
+	if c.pure != nil && !c.pure.unsupported {
+		allOK := true
+		for _, n := range names {
+			matched, ok := c.pure.matchQuery(n, checkParents)
+			if !ok {
+				allOK = false
+				break
+			}
+			if matched {
+				ignored[n] = true
+			}
+		}
+		if allOK {
+			return ignored, nil
+		}
+		// フォールバック時は結果マップを初期化して git check-ignore で再評価する。
+		clear(ignored)
 	}
 	c.used = true
 	// 進捗表示の操作名は既存の契約を維持する。

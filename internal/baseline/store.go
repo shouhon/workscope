@@ -51,15 +51,20 @@ func (r *repository) existing(task string) ([]byte, error) {
 }
 
 func (r *repository) existingWithCache(task string, cache map[string]verifiedRecord) ([]byte, map[string]verifiedRecord, error) {
-	state, err := r.loadStateWithCache(task, false, cache)
+	data, _, verified, err := r.existingWithCacheRecord(task, cache)
+	return data, verified, err
+}
+
+func (r *repository) existingWithCacheRecord(task string, cache map[string]verifiedRecord) ([]byte, *Record, map[string]verifiedRecord, error) {
+	state, err := r.loadStateWithCache(task, false, cache, cache == nil)
 	if state.handle != nil {
 		defer state.handle.Close()
 	}
-	return state.data, state.verified, err
+	return state.data, state.record, state.verified, err
 }
 
 func (r *repository) existingRecords(task string) ([]byte, []RecordSummary, error) {
-	state, err := r.loadState(task, false)
+	state, err := r.loadStateWithCache(task, false, nil, false)
 	if state.handle != nil {
 		defer state.handle.Close()
 	}
@@ -73,6 +78,7 @@ type verifiedRecord struct {
 
 type stateSnapshot struct {
 	data      []byte
+	record    *Record
 	records   []RecordSummary
 	verified  map[string]verifiedRecord
 	directory os.FileInfo
@@ -104,10 +110,10 @@ func (r *repository) sameStateDirectory(expected os.FileInfo) bool {
 }
 
 func (r *repository) loadState(task string, allowEmpty bool) (stateSnapshot, error) {
-	return r.loadStateWithCache(task, allowEmpty, nil)
+	return r.loadStateWithCache(task, allowEmpty, nil, true)
 }
 
-func (r *repository) loadStateWithCache(task string, allowEmpty bool, cache map[string]verifiedRecord) (stateSnapshot, error) {
+func (r *repository) loadStateWithCache(task string, allowEmpty bool, cache map[string]verifiedRecord, decodeTarget bool) (stateSnapshot, error) {
 	state := stateSnapshot{records: []RecordSummary{}}
 	info, err := r.fs.Lstat(stateName)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -136,23 +142,63 @@ func (r *repository) loadStateWithCache(task string, allowEmpty bool, cache map[
 	if !r.sameStateDirectory(state.directory) {
 		return state, fail("state_changed", "確認中に状態保存先が変化しました。", stateName)
 	}
-	state.data, state.records, state.verified, err = r.readState(dir, task, false, allowEmpty, "", cache)
+	state.data, state.record, state.records, state.verified, err = r.readState(dir, task, false, allowEmpty, "", cache, decodeTarget)
 	return state, err
 }
 
+func readRegularStateFile(dir *os.Root, name string) ([]byte, error) {
+	f, err := dir.Open(name)
+	if err != nil {
+		// シンボリックリンクや特殊種別による Open 失敗を foreign_state として区別する。
+		if info, statErr := dir.Lstat(name); statErr == nil && !info.Mode().IsRegular() {
+			return nil, fail("foreign_state", "workscopeの正常な開始記録を確認できません。", stateName+"/"+name)
+		}
+		return nil, fail("state_unreadable", "開始記録を読み取れません。", stateName+"/"+name)
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, fail("state_unreadable", "開始記録を参照できません。", stateName+"/"+name)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fail("foreign_state", "workscopeの正常な開始記録を確認できません。", stateName+"/"+name)
+	}
+	size := info.Size()
+	if size < 0 {
+		size = 0
+	}
+	buf := make([]byte, 0, size+512)
+	for {
+		if len(buf) == cap(buf) {
+			grown := make([]byte, len(buf), max(cap(buf)*2, 4096))
+			copy(grown, buf)
+			buf = grown
+		}
+		n, readErr := f.Read(buf[len(buf):cap(buf)])
+		buf = buf[:len(buf)+n]
+		if readErr == io.EOF {
+			break
+		}
+		if readErr != nil {
+			return nil, fail("state_unreadable", "開始記録を読み取れません。", stateName+"/"+name)
+		}
+	}
+	return buf, nil
+}
+
 // 保存時だけ、自分が作成したロックと一時ファイルを検査対象から除く。
-func (r *repository) readState(dir *os.Root, task string, locked, allowEmpty bool, temporary string, cache map[string]verifiedRecord) ([]byte, []RecordSummary, map[string]verifiedRecord, error) {
+func (r *repository) readState(dir *os.Root, task string, locked, allowEmpty bool, temporary string, cache map[string]verifiedRecord, decodeTarget bool) ([]byte, *Record, []RecordSummary, map[string]verifiedRecord, error) {
 	file, err := dir.Open(".")
 	if err != nil {
-		return nil, nil, nil, fail("state_unreadable", "状態保存先を読み取れません。", stateName)
+		return nil, nil, nil, nil, fail("state_unreadable", "状態保存先を読み取れません。", stateName)
 	}
 	children, err := file.ReadDir(-1)
 	file.Close()
 	if err != nil {
-		return nil, nil, nil, fail("state_unreadable", "状態保存先の一覧を読み取れません。", stateName)
+		return nil, nil, nil, nil, fail("state_unreadable", "状態保存先の一覧を読み取れません。", stateName)
 	}
 	if len(children) == 0 && !allowEmpty {
-		return nil, nil, nil, fail("foreign_state", "既存の .workscope は空で、workscope用の開始記録を確認できません。保存先は変更していません。通常の空ディレクトリは begin --allow <対象> で利用できます。次の編集前に begin を実行し、成功を確認してください。編集後に作った記録で過去の変更を検証済みにしないでください。", stateName)
+		return nil, nil, nil, nil, fail("foreign_state", "既存の .workscope は空で、workscope用の開始記録を確認できません。保存先は変更していません。通常の空ディレクトリは begin --allow <対象> で利用できます。次の編集前に begin を実行し、成功を確認してください。編集後に作った記録で過去の変更を検証済みにしないでください。", stateName)
 	}
 	sort.Slice(children, func(i, j int) bool { return children[i].Name() < children[j].Name() })
 	names := make([]string, 0, len(children))
@@ -162,37 +208,29 @@ func (r *repository) readState(dir *os.Root, task string, locked, allowEmpty boo
 			continue
 		}
 		if name != recordName && !(strings.HasPrefix(name, "task-") && strings.HasSuffix(name, ".json") && hexValue(strings.TrimSuffix(strings.TrimPrefix(name, "task-"), ".json"), 64)) {
-			return nil, nil, nil, fail("foreign_state", "状態保存先に開始記録以外のファイルがあります。既存の内容を確認してください。", stateName)
+			return nil, nil, nil, nil, fail("foreign_state", "状態保存先に開始記録以外のファイルがあります。既存の内容を確認してください。", stateName)
 		}
 		names = append(names, name)
 	}
 	if len(names) == 0 {
 		if !allowEmpty {
-			return nil, nil, nil, fail("foreign_state", "workscopeの正常な開始記録を確認できません。", stateName)
+			return nil, nil, nil, nil, fail("foreign_state", "workscopeの正常な開始記録を確認できません。", stateName)
 		}
-		return nil, []RecordSummary{}, map[string]verifiedRecord{}, nil
+		return nil, nil, []RecordSummary{}, map[string]verifiedRecord{}, nil
 	}
 	targetName := RecordName(task)
 	type itemResult struct {
 		selected []byte
+		record   *Record
 		verified verifiedRecord
 		err      error
 	}
 	results := make([]itemResult, len(names))
 	process := func(idx int) {
 		name := names[idx]
-		info, err := dir.Lstat(name)
+		data, err := readRegularStateFile(dir, name)
 		if err != nil {
-			results[idx].err = fail("state_unreadable", "開始記録を参照できません。", stateName+"/"+name)
-			return
-		}
-		if !info.Mode().IsRegular() {
-			results[idx].err = fail("foreign_state", "workscopeの正常な開始記録を確認できません。", stateName+"/"+name)
-			return
-		}
-		data, err := dir.ReadFile(name)
-		if err != nil {
-			results[idx].err = fail("state_unreadable", "開始記録を読み取れません。", stateName+"/"+name)
+			results[idx].err = err
 			return
 		}
 		digest := sha256.Sum256(data)
@@ -202,6 +240,16 @@ func (r *repository) readState(dir *os.Root, task string, locked, allowEmpty boo
 				results[idx].selected = data
 			}
 			return
+		}
+		isTarget := decodeTarget && name == targetName
+		if !isTarget {
+			if summary, ok := r.validateRecordStream(data, name); ok {
+				results[idx].verified = verifiedRecord{digest: digest, summary: summary}
+				if name == targetName {
+					results[idx].selected = data
+				}
+				return
+			}
 		}
 		var record Record
 		decoder := json.NewDecoder(bytes.NewReader(data))
@@ -216,6 +264,10 @@ func (r *repository) readState(dir *os.Root, task string, locked, allowEmpty boo
 		results[idx].verified = verifiedRecord{digest: digest, summary: summary}
 		if name == targetName {
 			results[idx].selected = data
+			if decodeTarget {
+				recCopy := record
+				results[idx].record = &recCopy
+			}
 		}
 	}
 	workers := workerLimit(len(names))
@@ -242,19 +294,21 @@ func (r *repository) readState(dir *os.Root, task string, locked, allowEmpty boo
 		wg.Wait()
 	}
 	var selected []byte
+	var selectedRecord *Record
 	records := make([]RecordSummary, 0, len(names))
 	verified := make(map[string]verifiedRecord, len(names))
 	for i, res := range results {
 		if res.err != nil {
-			return nil, nil, nil, res.err
+			return nil, nil, nil, nil, res.err
 		}
 		if res.selected != nil {
 			selected = res.selected
+			selectedRecord = res.record
 		}
 		records = append(records, res.verified.summary)
 		verified[names[i]] = res.verified
 	}
-	return selected, records, verified, nil
+	return selected, selectedRecord, records, verified, nil
 }
 
 func (r *repository) save(record Record, previous stateSnapshot) error {
@@ -298,7 +352,7 @@ func (r *repository) save(record Record, previous stateSnapshot) error {
 	defer dir.Remove("record.lock")
 	name := RecordName(record.Task)
 	confirm := func(temporary string) error {
-		current, records, _, err := r.readState(dir, record.Task, true, len(previous.records) == 0, temporary, previous.verified)
+		current, _, records, _, err := r.readState(dir, record.Task, true, len(previous.records) == 0, temporary, previous.verified, false)
 		if err != nil || !bytes.Equal(current, previous.data) || len(previous.records) == 0 && len(records) != 0 || !r.sameStateDirectory(identity) {
 			return fail("state_changed", "保存前に開始記録か状態保存先が変化しました。", stateName+"/"+name)
 		}

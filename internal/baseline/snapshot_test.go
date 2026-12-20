@@ -40,11 +40,24 @@ func TestWalkBatchesCheckIgnoreByDepthAndSkipsTrackedFiles(t *testing.T) {
 		t.Fatalf("begin に失敗しました: code=%d result=%+v", code, result)
 	}
 
-	// 深さ: ルート(pkg/, ignored_dir/) -> pkg(00..11/) -> 葉(未追跡がある階層のみ)
-	// 1パスあたり最大3回に収まり、14回以上（ディレクトリごと）にはならない。
+	// 純Go評価により通常構成では check-ignore サブプロセスを起動しない（0回）。
+	for _, pass := range []int{1, 2} {
+		if checkIgnoreCalls[pass] != 0 {
+			t.Fatalf("パス %d で不要な check-ignore が起動しました: got=%d (want 0)", pass, checkIgnoreCalls[pass])
+		}
+	}
+
+	// POSIX文字クラス等で git check-ignore へフォールバックした場合も、
+	// 深さごとのバッチ実行（1パスあたり 1..3 回）を維持することを確認する。
+	write(t, dir, ".gitignore", "ignored_dir/\n*.tmp\n[[:digit:]]_fallback.ign\n")
+	checkIgnoreCalls = map[int]int{}
+	prevStage = ""
+	if result, code := Begin(dir, []string{"pkg"}, true, "", observer); code != 0 || !result.Coverage.Complete {
+		t.Fatalf("フォールバック begin に失敗しました: code=%d result=%+v", code, result)
+	}
 	for _, pass := range []int{1, 2} {
 		if checkIgnoreCalls[pass] == 0 || checkIgnoreCalls[pass] > 3 {
-			t.Fatalf("パス %d の check-ignore 起動回数が想定外です: got=%d (want 1..3)", pass, checkIgnoreCalls[pass])
+			t.Fatalf("フォールバック時のパス %d の check-ignore 起動回数が想定外です: got=%d (want 1..3)", pass, checkIgnoreCalls[pass])
 		}
 	}
 
@@ -87,10 +100,25 @@ func TestWalkSkipsCheckIgnoreForTrackedOnlyLeafDirectories(t *testing.T) {
 		t.Fatalf("begin に失敗しました: code=%d result=%+v", code, result)
 	}
 
-	// ルート直下の d0..d5 の判定の1回だけで済み、葉ディレクトリ（追跡済みファイルのみ）では起動しない。
+	// 純Go評価により通常構成では check-ignore サブプロセスを起動しない（0回）。
+	for _, pass := range []int{1, 2} {
+		if checkIgnoreCalls[pass] != 0 {
+			t.Fatalf("パス %d で不要な check-ignore が起動しました: got=%d want=0 (dir=%s)", pass, checkIgnoreCalls[pass], filepath.Base(dir))
+		}
+	}
+
+	// フォールバック時でもルート直下の d0..d5 の判定の1回だけで済み、葉ディレクトリでは起動しない。
+	write(t, dir, ".gitignore", "[[:digit:]]_fallback.ign\n")
+	testGit(t, dir, "add", ".gitignore")
+	commit(t, dir)
+	checkIgnoreCalls = map[int]int{}
+	prevStage = ""
+	if result, code := Begin(dir, []string{"d0"}, true, "", observer); code != 0 || !result.Coverage.Complete {
+		t.Fatalf("フォールバック begin に失敗しました: code=%d result=%+v", code, result)
+	}
 	for _, pass := range []int{1, 2} {
 		if checkIgnoreCalls[pass] != 1 {
-			t.Fatalf("パス %d の check-ignore 起動回数が想定外です: got=%d want=1 (dir=%s)", pass, checkIgnoreCalls[pass], filepath.Base(dir))
+			t.Fatalf("フォールバック時のパス %d の check-ignore 起動回数が想定外です: got=%d want=1 (dir=%s)", pass, checkIgnoreCalls[pass], filepath.Base(dir))
 		}
 	}
 }

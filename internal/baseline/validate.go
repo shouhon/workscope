@@ -65,12 +65,10 @@ func (r *repository) validRecord(record Record) bool {
 	if !validAllow(record.Allow) || !validScopeHistory(record, validAllow, validPath) {
 		return false
 	}
-	files := map[string]bool{}
 	for i, entry := range record.Files {
 		if !validPath(entry.Path) || (i > 0 && record.Files[i-1].Path >= entry.Path) {
 			return false
 		}
-		files[entry.Path] = true
 		switch entry.Kind {
 		case "file":
 			if !hexValue(entry.SHA256, 64) || entry.Target != "" {
@@ -89,8 +87,9 @@ func (r *repository) validRecord(record Record) bool {
 			return false
 		}
 	}
+	fileIdx := 0
 	for i, entry := range record.Index {
-		if !validPath(entry.Path) || !files[entry.Path] || !hexValue(entry.Object, 40, 64) || entry.Stage < 0 || entry.Stage > 3 || (entry.Mode != "100644" && entry.Mode != "100755" && entry.Mode != "120000") {
+		if !validPath(entry.Path) || !hexValue(entry.Object, 40, 64) || entry.Stage < 0 || entry.Stage > 3 || (entry.Mode != "100644" && entry.Mode != "100755" && entry.Mode != "120000") {
 			return false
 		}
 		if i > 0 {
@@ -98,6 +97,12 @@ func (r *repository) validRecord(record Record) bool {
 			if previous.Path > entry.Path || (previous.Path == entry.Path && previous.Stage >= entry.Stage) {
 				return false
 			}
+		}
+		for fileIdx < len(record.Files) && record.Files[fileIdx].Path < entry.Path {
+			fileIdx++
+		}
+		if fileIdx >= len(record.Files) || record.Files[fileIdx].Path != entry.Path {
+			return false
 		}
 	}
 	for i, change := range record.PreexistingChanges {

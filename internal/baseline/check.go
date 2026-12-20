@@ -37,15 +37,16 @@ func CheckWithOptions(dir, task string, options Options, observers ...Observer) 
 		result.Root = r.root
 		progress.stage("開始記録の確認")
 		var (
-			data          []byte
-			verifiedState map[string]verifiedRecord
-			stateErr      error
-			prefetchHead  string
-			prefetchIndex []IndexEntry
-			prefetchErr   error
-			firstChecker  *ignoreChecker
-			prefetchWG    sync.WaitGroup
-			prefetched    bool
+			data           []byte
+			selectedRecord *Record
+			verifiedState  map[string]verifiedRecord
+			stateErr       error
+			prefetchHead   string
+			prefetchIndex  []IndexEntry
+			prefetchErr    error
+			firstChecker   *ignoreChecker
+			prefetchWG     sync.WaitGroup
+			prefetched     bool
 		)
 		// 状態保存先が存在する場合のみ、開始記録の検証と Pass 1 開始の Git 取得・check-ignore 起動を並行する。
 		// 記録のエラーは必ず優先し、異常時は先行取得結果を破棄して回収する。
@@ -59,7 +60,7 @@ func CheckWithOptions(dir, task string, options Options, observers ...Observer) 
 				prefetchHead, prefetchIndex, prefetchErr = r.headAndIndex()
 			}()
 		}
-		data, verifiedState, stateErr = r.existingWithCache(task, nil)
+		data, selectedRecord, verifiedState, stateErr = r.existingWithCacheRecord(task, nil)
 		cleanupPrefetch := func() {
 			if prefetched {
 				prefetchWG.Wait()
@@ -78,7 +79,9 @@ func CheckWithOptions(dir, task string, options Options, observers ...Observer) 
 			return fail("baseline_missing", "指定した開始記録がありません。同じタスク名を指定して begin --allow <対象> を実行してください。", stateName+"/"+RecordName(task))
 		}
 		var record Record
-		if err := json.Unmarshal(data, &record); err != nil {
+		if selectedRecord != nil {
+			record = *selectedRecord
+		} else if err := json.Unmarshal(data, &record); err != nil {
 			cleanupPrefetch()
 			return fail("baseline_unreadable", "開始記録を解析できません。", stateName+"/"+RecordName(task))
 		}
