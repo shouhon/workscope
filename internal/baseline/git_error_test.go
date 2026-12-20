@@ -11,6 +11,7 @@ import (
 )
 
 func TestGitDiagnosticRedactsUntrustedStderr(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, raw, want string
 	}{
@@ -30,6 +31,7 @@ func TestGitDiagnosticRedactsUntrustedStderr(t *testing.T) {
 }
 
 func TestGitStartupDiagnosticPreservesOSCauseWithoutPath(t *testing.T) {
+	t.Parallel()
 	cause := &os.PathError{Op: "fork/exec", Path: "C:/private/secret/git.exe", Err: syscall.EACCES}
 	err := &gitError{cause: cause, operation: "git rev-parse --show-toplevel", stderr: safeGitStderr("")}
 	text := err.details()
@@ -68,12 +70,14 @@ func TestGitFailureReportsOperationAndExitStatus(t *testing.T) {
 }
 
 func TestGitOperationDoesNotExposeReferenceNames(t *testing.T) {
+	t.Parallel()
 	if got := gitOperation([]string{"show-ref", "--verify", "--quiet", "refs/heads/private"}); got != "git show-ref --verify --quiet <伏字>" {
 		t.Fatalf("参照名が伏字になっていません: %s", got)
 	}
 }
 
 func TestGitContextRedactsPathsAndUnknownEnvironmentNames(t *testing.T) {
+	t.Parallel()
 	c := gitContext{executable: filepath.Join(t.TempDir(), "private-token", "git.exe"), directory: filepath.Join(t.TempDir(), "private-project")}
 	for _, key := range []string{"git_config_value_0", "GIT_CONFIG_GLOBAL", "GIT_DIR", "GIT_PRIVATE_CREDENTIAL_NAME"} {
 		c.omit(key)
@@ -95,6 +99,7 @@ func TestGitContextRedactsPathsAndUnknownEnvironmentNames(t *testing.T) {
 }
 
 func TestGitErrorClassificationDistinguishesOwnershipAndPermissions(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		err      error
 		stderr   string

@@ -8,6 +8,7 @@ import (
 )
 
 func TestComparisonOrdersMixedOutOfScopeChangesInJSON(t *testing.T) {
+	t.Parallel()
 	hash := strings.Repeat("a", 64)
 	object := strings.Repeat("b", 40)
 	indexOnlyFile := Entry{Path: "a.txt", Kind: "file", SHA256: hash}
@@ -57,6 +58,7 @@ func TestComparisonOrdersMixedOutOfScopeChangesInJSON(t *testing.T) {
 }
 
 func TestComparisonDetectsIndexMetadataChangesWithIdenticalContent(t *testing.T) {
+	t.Parallel()
 	object := strings.Repeat("a", 40)
 	file := Entry{Path: "tracked.txt", Kind: "file", SHA256: strings.Repeat("b", 64)}
 	for _, tc := range []struct {

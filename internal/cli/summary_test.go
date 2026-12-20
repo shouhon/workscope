@@ -4,16 +4,117 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 
 	"workscope/internal/baseline"
 	"workscope/internal/cli"
 )
+
+var (
+	summaryTemplateOnce sync.Once
+	summaryTemplateRoot string
+	summaryTemplateDir  string
+	summaryTemplateErr  error
+)
+
+func cleanupSummaryTemplate() {
+	if summaryTemplateRoot == "" {
+		return
+	}
+	_ = filepath.WalkDir(summaryTemplateRoot, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			_ = os.Chmod(p, 0600)
+		}
+		return nil
+	})
+	_ = os.RemoveAll(summaryTemplateRoot)
+}
+
+func copySummaryTree(src, dst string) error {
+	return filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, p)
+		if err != nil {
+			return err
+		}
+		if rel == "." {
+			return nil
+		}
+		target := filepath.Join(dst, rel)
+		if d.IsDir() {
+			return os.MkdirAll(target, 0700)
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(target, data, 0600)
+	})
+}
+
+func ensureSummaryTemplate() (string, error) {
+	summaryTemplateOnce.Do(func() {
+		root, err := os.MkdirTemp("", "workscope-cli-template-*")
+		if err != nil {
+			summaryTemplateErr = err
+			return
+		}
+		dir := filepath.Join(root, "repo")
+		hooks := filepath.Join(root, "hooks")
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			summaryTemplateErr = err
+			return
+		}
+		if err := os.MkdirAll(hooks, 0700); err != nil {
+			summaryTemplateErr = err
+			return
+		}
+		run := func(args ...string) error {
+			out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
+			if err != nil {
+				return err
+			}
+			_ = out
+			return nil
+		}
+		if err := run("init", "-q", "--template="+hooks); err != nil {
+			summaryTemplateErr = err
+			return
+		}
+		if err := run("config", "core.hooksPath", hooks); err != nil {
+			summaryTemplateErr = err
+			return
+		}
+		if err := run("config", "core.autocrlf", "false"); err != nil {
+			summaryTemplateErr = err
+			return
+		}
+		if err := os.WriteFile(filepath.Join(dir, "input.txt"), []byte("開始時の本文"), 0600); err != nil {
+			summaryTemplateErr = err
+			return
+		}
+		if err := run("add", "input.txt"); err != nil {
+			summaryTemplateErr = err
+			return
+		}
+		if err := run("-c", "user.name=workscope-test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "検証用"); err != nil {
+			summaryTemplateErr = err
+			return
+		}
+		summaryTemplateRoot = root
+		summaryTemplateDir = dir
+	})
+	return summaryTemplateDir, summaryTemplateErr
+}
 
 type jsonSummary struct {
 	SchemaVersion  int               `json:"schema_version"`
@@ -86,13 +187,14 @@ func summaryCommit(t *testing.T, dir string) {
 
 func summaryRepo(t *testing.T) string {
 	t.Helper()
-	dir, hooks := t.TempDir(), t.TempDir()
-	summaryGit(t, dir, "init", "-q", "--template="+hooks)
-	summaryGit(t, dir, "config", "core.hooksPath", hooks)
-	summaryGit(t, dir, "config", "core.autocrlf", "false")
-	summaryWrite(t, dir, "input.txt", "開始時の本文")
-	summaryGit(t, dir, "add", "input.txt")
-	summaryCommit(t, dir)
+	tmpl, err := ensureSummaryTemplate()
+	if err != nil {
+		t.Fatalf("一時リポジトリのテンプレート準備失敗: %v", err)
+	}
+	dir := t.TempDir()
+	if err := copySummaryTree(tmpl, dir); err != nil {
+		t.Fatalf("一時リポジトリの複製失敗: %v", err)
+	}
 	return dir
 }
 

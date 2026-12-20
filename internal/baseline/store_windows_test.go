@@ -11,6 +11,7 @@ import (
 )
 
 func TestWindowsPublishUsesCreatedFileHandle(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	const temporary, name = "temporary.json", "baseline.json"
 	root, err := os.OpenRoot(dir)
@@ -45,6 +46,7 @@ func TestWindowsPublishUsesCreatedFileHandle(t *testing.T) {
 }
 
 func TestWindowsUnreadableEmptyStateIsNotInitialized(t *testing.T) {
+	t.Parallel()
 	dir := repo(t)
 	state := filepath.Join(dir, stateName)
 	if err := os.Mkdir(state, 0700); err != nil {
@@ -74,6 +76,7 @@ func TestWindowsUnreadableEmptyStateIsNotInitialized(t *testing.T) {
 }
 
 func TestWindowsLinkedEmptyStateIsNotInitialized(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"symlink", "junction"} {
 		t.Run(kind, func(t *testing.T) {
 			dir, outside := repo(t), t.TempDir()
@@ -100,6 +103,7 @@ func TestWindowsLinkedEmptyStateIsNotInitialized(t *testing.T) {
 }
 
 func TestWindowsListUnreadableRecordIsUnknown(t *testing.T) {
+	t.Parallel()
 	dir := repo(t)
 	if result, code := Begin(dir, []string{"future"}, false, ""); code != 0 {
 		t.Fatalf("準備失敗: %d %+v", code, result)
@@ -127,6 +131,7 @@ func TestWindowsListUnreadableRecordIsUnknown(t *testing.T) {
 }
 
 func TestWindowsFailedReplacementPreservesBaseline(t *testing.T) {
+	t.Parallel()
 	for _, task := range []string{"", "日本語 作業"} {
 		t.Run(task, func(t *testing.T) {
 			dir := repo(t)
@@ -160,6 +165,7 @@ func TestWindowsFailedReplacementPreservesBaseline(t *testing.T) {
 }
 
 func TestWindowsScopeExtensionFailuresPreserveBaseline(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"replacement", "record_unreadable", "file_unreadable"} {
 		t.Run(kind, func(t *testing.T) {
 			dir := extensionRepo(t)
@@ -202,6 +208,7 @@ func TestWindowsScopeExtensionFailuresPreserveBaseline(t *testing.T) {
 }
 
 func TestWindowsUnreadableFileNeverRecordsSuccess(t *testing.T) {
+	t.Parallel()
 	dir := repo(t)
 	name, err := syscall.UTF16PtrFromString(filepath.Join(dir, "tracked.txt"))
 	if err != nil {
@@ -222,6 +229,7 @@ func TestWindowsUnreadableFileNeverRecordsSuccess(t *testing.T) {
 }
 
 func TestWindowsCheckKeepsOutOfScopeChangesWithUnreadableFile(t *testing.T) {
+	t.Parallel()
 	dir := repo(t)
 	write(t, dir, "outside.txt", "開始時")
 	beginForCheck(t, dir, "future")
@@ -242,6 +250,7 @@ func TestWindowsCheckKeepsOutOfScopeChangesWithUnreadableFile(t *testing.T) {
 }
 
 func TestWindowsCheckAllowHandlesCaseAndSeparators(t *testing.T) {
+	t.Parallel()
 	dir := repo(t)
 	write(t, dir, "Src/日本語 空白.txt", "開始時")
 	beginForCheck(t, dir, `src\日本語 空白.txt`, `FUTURE\New`)
@@ -254,6 +263,7 @@ func TestWindowsCheckAllowHandlesCaseAndSeparators(t *testing.T) {
 }
 
 func TestWindowsAllowUsesActualNames(t *testing.T) {
+	t.Parallel()
 	dir := repo(t)
 	write(t, dir, "Src/日本語.txt", "本文")
 	r, err := openRepository(dir)
@@ -268,6 +278,7 @@ func TestWindowsAllowUsesActualNames(t *testing.T) {
 }
 
 func TestWindowsAllowDoesNotConfuseHardLinkNames(t *testing.T) {
+	t.Parallel()
 	dir := repo(t)
 	if err := os.Link(filepath.Join(dir, "tracked.txt"), filepath.Join(dir, "a.txt")); err != nil {
 		t.Fatal(err)
@@ -284,6 +295,7 @@ func TestWindowsAllowDoesNotConfuseHardLinkNames(t *testing.T) {
 }
 
 func TestWindowsFutureAllowDeduplicatesCase(t *testing.T) {
+	t.Parallel()
 	dir := repo(t)
 	r, err := openRepository(dir)
 	if err != nil {
@@ -297,6 +309,7 @@ func TestWindowsFutureAllowDeduplicatesCase(t *testing.T) {
 }
 
 func TestWindowsJunctionIsNeverTraversed(t *testing.T) {
+	t.Parallel()
 	dir := repo(t)
 	outside := t.TempDir()
 	write(t, outside, "outside-only.txt", "外部の本文")
@@ -318,6 +331,7 @@ func TestWindowsJunctionIsNeverTraversed(t *testing.T) {
 }
 
 func TestWindowsUnreadableAllowIsUnknownForBeginAndExtend(t *testing.T) {
+	t.Parallel()
 	dir := repo(t)
 	write(t, dir, "locked/sub/validate.py", "開始時の本文")
 	testGit(t, dir, "add", "locked/sub/validate.py")

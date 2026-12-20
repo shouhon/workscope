@@ -7,6 +7,7 @@ import (
 )
 
 func TestPublishNewRecordDoesNotReplaceExistingContents(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"missing", "file", "directory", "symlink"} {
 		t.Run(kind, func(t *testing.T) {
 			dir := t.TempDir()

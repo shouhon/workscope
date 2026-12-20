@@ -10,6 +10,7 @@ import (
 )
 
 func TestValidateRecordStreamParityAndRejection(t *testing.T) {
+	t.Parallel()
 	dir := repo(t)
 	r, err := openRepository(dir)
 	if err != nil {

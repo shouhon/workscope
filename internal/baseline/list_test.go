@@ -10,6 +10,7 @@ import (
 )
 
 func TestListRecordsWithoutCheckingCurrentHead(t *testing.T) {
+	t.Parallel()
 	for _, worktree := range []bool{false, true} {
 		t.Run(map[bool]string{false: "通常", true: "worktree"}[worktree], func(t *testing.T) {
 			dir := repo(t)
@@ -80,6 +81,7 @@ func TestListRecordsWithoutCheckingCurrentHead(t *testing.T) {
 }
 
 func TestListDistinguishesMissingStateFromInvalidRecords(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"missing", "empty", "broken", "version", "root", "task", "extra", "symlink"} {
 		t.Run(kind, func(t *testing.T) {
 			dir := repo(t)

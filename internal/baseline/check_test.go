@@ -21,6 +21,7 @@ func beginForCheck(t *testing.T, dir string, allow ...string) Record {
 }
 
 func TestCheckSeparatesPreexistingChangesAndReediting(t *testing.T) {
+	t.Parallel()
 	dir := repo(t)
 	write(t, dir, "tracked.txt", "開始前の編集")
 	testGit(t, dir, "add", "tracked.txt")
@@ -58,6 +59,7 @@ func TestCheckSeparatesPreexistingChangesAndReediting(t *testing.T) {
 }
 
 func TestCheckChangeKindsAndDirectoryBoundaries(t *testing.T) {
+	t.Parallel()
 	dir := repo(t)
 	for _, name := range []string{"src/modify", "src/delete", "src/type", "src2/modify"} {
 		write(t, dir, name, "開始時")
@@ -93,6 +95,7 @@ func TestCheckChangeKindsAndDirectoryBoundaries(t *testing.T) {
 }
 
 func TestCheckFileAllowDoesNotExpandAfterTypeChange(t *testing.T) {
+	t.Parallel()
 	dir := repo(t)
 	beginForCheck(t, dir, "tracked.txt")
 	if err := os.Remove(filepath.Join(dir, "tracked.txt")); err != nil {
@@ -106,6 +109,7 @@ func TestCheckFileAllowDoesNotExpandAfterTypeChange(t *testing.T) {
 }
 
 func TestCheckReportsIndexOnlyChanges(t *testing.T) {
+	t.Parallel()
 	dir := repo(t)
 	original, _ := os.ReadFile(filepath.Join(dir, "tracked.txt"))
 	beginForCheck(t, dir, "future")
@@ -123,6 +127,7 @@ func TestCheckReportsIndexOnlyChanges(t *testing.T) {
 }
 
 func TestCheckIndexDeletionAdditionAndConflictStages(t *testing.T) {
+	t.Parallel()
 	dir := repo(t)
 	record := beginForCheck(t, dir, ".")
 	testGit(t, dir, "rm", "--cached", "tracked.txt")
@@ -142,6 +147,7 @@ func TestCheckIndexDeletionAdditionAndConflictStages(t *testing.T) {
 }
 
 func TestCheckUnknownAndOutOfScopeCoexist(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"head", "submodule"} {
 		t.Run(kind, func(t *testing.T) {
 			dir := repo(t)
@@ -168,6 +174,7 @@ func TestCheckUnknownAndOutOfScopeCoexist(t *testing.T) {
 }
 
 func TestCheckRejectsSameLengthBaselineReplacement(t *testing.T) {
+	t.Parallel()
 	dir := repo(t)
 	write(t, dir, "outside.txt", "開始前からある別ファイル")
 	beginForCheck(t, dir, "tracked.txt")
@@ -206,6 +213,7 @@ func TestCheckRejectsSameLengthBaselineReplacement(t *testing.T) {
 }
 
 func TestCheckRejectsMissingAndInvalidBaseline(t *testing.T) {
+	t.Parallel()
 	dir := repo(t)
 	result, code := Check(dir, "")
 	requireFailure(t, result, code, "baseline_missing")
@@ -253,6 +261,7 @@ func TestCheckRejectsMissingAndInvalidBaseline(t *testing.T) {
 }
 
 func TestCheckFromWorktreeSubdirectory(t *testing.T) {
+	t.Parallel()
 	dir := repo(t)
 	worktree := filepath.Join(t.TempDir(), "追加 作業ツリー")
 	testGit(t, dir, "worktree", "add", "-qb", "check-worktree", worktree)
@@ -266,6 +275,7 @@ func TestCheckFromWorktreeSubdirectory(t *testing.T) {
 }
 
 func TestCheckLinkTargetChangesWithoutFollowingContents(t *testing.T) {
+	t.Parallel()
 	dir := repo(t)
 	out1, out2 := t.TempDir(), t.TempDir()
 	link := filepath.Join(dir, "link")
@@ -291,6 +301,7 @@ func TestCheckLinkTargetChangesWithoutFollowingContents(t *testing.T) {
 }
 
 func TestCheckReportsNewParentLinkAlongsideUnreadableDescendant(t *testing.T) {
+	t.Parallel()
 	dir := repo(t)
 	outside := t.TempDir()
 	// 作成権限を先に確認し、未確認の環境で実行済みと扱わない。
@@ -320,6 +331,7 @@ func TestCheckReportsNewParentLinkAlongsideUnreadableDescendant(t *testing.T) {
 }
 
 func TestCheckDoesNotTreatNewlyIgnoredBaselinePathAsDeleted(t *testing.T) {
+	t.Parallel()
 	dir := repo(t)
 	write(t, dir, "untracked.txt", "開始時")
 	beginForCheck(t, dir, ".gitignore")
@@ -333,6 +345,7 @@ func TestCheckDoesNotTreatNewlyIgnoredBaselinePathAsDeleted(t *testing.T) {
 }
 
 func TestComparisonPreservesControlCharactersThroughJSON(t *testing.T) {
+	t.Parallel()
 	// Windowsで作成できない改行入りの名前は、Gitの解析用データとして確認する。
 	inside, outside := "空白 日本語/改行\nタブ\t名前.txt", "空白 日本語2/改行\nタブ\t名前.txt"
 	beforeHash, afterHash := strings.Repeat("a", 64), strings.Repeat("b", 64)

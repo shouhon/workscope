@@ -11,6 +11,7 @@ import (
 )
 
 func TestIncludeIgnoredComparesKnownFilesWithoutUpdatingBaseline(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"unchanged", "modified", "outside", "deleted", "directory", "symlink"} {
 		t.Run(kind, func(t *testing.T) {
 			dir := repo(t)
@@ -87,6 +88,7 @@ func TestIncludeIgnoredComparesKnownFilesWithoutUpdatingBaseline(t *testing.T) {
 }
 
 func TestIncludeIgnoredDoesNotIncludeOtherKnownFiles(t *testing.T) {
+	t.Parallel()
 	dir := repo(t)
 	write(t, dir, "logs/first", "開始時")
 	write(t, dir, "logs/second", "開始時")
@@ -105,6 +107,7 @@ func TestIncludeIgnoredDoesNotIncludeOtherKnownFiles(t *testing.T) {
 }
 
 func TestIncludeIgnoredRejectsUnrecordedPathsAndDirectories(t *testing.T) {
+	t.Parallel()
 	dir := repo(t)
 	write(t, dir, "logs/known", "開始時")
 	beginForCheck(t, dir, ".gitignore")
@@ -124,6 +127,7 @@ func TestIncludeIgnoredRejectsUnrecordedPathsAndDirectories(t *testing.T) {
 }
 
 func TestIncludeIgnoredUsesRootRelativeCanonicalPaths(t *testing.T) {
+	t.Parallel()
 	dir := repo(t)
 	name := "Logs/日本語 空白.txt"
 	write(t, dir, name, "開始時")
@@ -141,6 +145,7 @@ func TestIncludeIgnoredUsesRootRelativeCanonicalPaths(t *testing.T) {
 }
 
 func TestIncludeIgnoredDoesNotFollowReplacedParentLink(t *testing.T) {
+	t.Parallel()
 	dir, outside := repo(t), t.TempDir()
 	write(t, dir, "logs/known", "開始時")
 	beginForCheck(t, dir, ".gitignore", "logs")
@@ -165,6 +170,7 @@ func TestIncludeIgnoredDoesNotFollowReplacedParentLink(t *testing.T) {
 }
 
 func TestIncludeIgnoredRejectsChangesBetweenSnapshots(t *testing.T) {
+	t.Parallel()
 	dir := repo(t)
 	write(t, dir, "logs/known", "開始時")
 	beginForCheck(t, dir, ".gitignore", "logs/known")

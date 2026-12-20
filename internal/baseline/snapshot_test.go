@@ -8,6 +8,7 @@ import (
 )
 
 func TestWalkBatchesCheckIgnoreByDepthAndSkipsTrackedFiles(t *testing.T) {
+	t.Parallel()
 	dir := repo(t)
 	write(t, dir, ".gitignore", "ignored_dir/\n*.tmp\n")
 	write(t, dir, "ignored_dir/secret.txt", "無視されたディレクトリ配下")
@@ -79,6 +80,7 @@ func TestWalkBatchesCheckIgnoreByDepthAndSkipsTrackedFiles(t *testing.T) {
 }
 
 func TestWalkSkipsCheckIgnoreForTrackedOnlyLeafDirectories(t *testing.T) {
+	t.Parallel()
 	dir := repo(t)
 	for i := 0; i < 6; i++ {
 		write(t, dir, fmt.Sprintf("d%d/a.txt", i), "tracked")
@@ -124,6 +126,7 @@ func TestWalkSkipsCheckIgnoreForTrackedOnlyLeafDirectories(t *testing.T) {
 }
 
 func TestPersistentCheckIgnoreHandlesEscapedBangAndLargeBatches(t *testing.T) {
+	t.Parallel()
 	dir := repo(t)
 	write(t, dir, ".gitignore", "*.tmp\n!keep.tmp\n\\!bang.txt\nignored_dir/\n")
 	write(t, dir, "ignored_dir/secret.txt", "無視対象")
@@ -167,6 +170,7 @@ func TestPersistentCheckIgnoreHandlesEscapedBangAndLargeBatches(t *testing.T) {
 }
 
 func TestReadStateCacheDetectsTamperedSiblingRecord(t *testing.T) {
+	t.Parallel()
 	dir := repo(t)
 	write(t, dir, "a.txt", "alpha")
 	testGit(t, dir, "add", "a.txt")

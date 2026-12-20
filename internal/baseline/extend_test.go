@@ -30,6 +30,7 @@ func extend(t *testing.T, dir, task string, names ...string) Result {
 }
 
 func TestScopeExtensionPreservesOriginalStateAndOtherTasks(t *testing.T) {
+	t.Parallel()
 	for _, task := range []string{"", "日本語 作業"} {
 		t.Run(task, func(t *testing.T) {
 			dir := extensionRepo(t)
@@ -106,6 +107,7 @@ func TestScopeExtensionPreservesOriginalStateAndOtherTasks(t *testing.T) {
 }
 
 func TestScopeExtensionReportsChangesAlreadyPresent(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"worktree", "index", "preexisting", "deleted"} {
 		t.Run(kind, func(t *testing.T) {
 			dir := extensionRepo(t)
@@ -140,6 +142,7 @@ func TestScopeExtensionReportsChangesAlreadyPresent(t *testing.T) {
 }
 
 func TestScopeExtensionKeepsDirectoryBoundariesAndOriginalAllowKinds(t *testing.T) {
+	t.Parallel()
 	dir := extensionRepo(t)
 	write(t, dir, "src/item.txt", "開始点")
 	write(t, dir, "src2/item.txt", "開始点")
@@ -170,6 +173,7 @@ func TestScopeExtensionKeepsDirectoryBoundariesAndOriginalAllowKinds(t *testing.
 }
 
 func TestScopeExtensionRejectsFailuresWithoutChangingRecord(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"missing", "broken", "other_root", "unsupported", "head", "locked", "concurrent", "directory_changed", "duplicate", "protected", "outside", "no_reason", "replace", "reason_without_extend"} {
 		t.Run(kind, func(t *testing.T) {
 			dir := extensionRepo(t)
@@ -252,6 +256,7 @@ func TestScopeExtensionRejectsFailuresWithoutChangingRecord(t *testing.T) {
 }
 
 func TestScopeExtensionRejectsInvalidHistory(t *testing.T) {
+	t.Parallel()
 	dir := extensionRepo(t)
 	if result, code := Begin(dir, []string{"tracked.txt"}, false, ""); code != 0 {
 		t.Fatalf("準備失敗: %d %+v", code, result)

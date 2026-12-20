@@ -18,6 +18,7 @@ func taskData(t *testing.T, dir, task string) []byte {
 }
 
 func TestTaskRecordsCoexistAndSelectIndependentBaselines(t *testing.T) {
+	t.Parallel()
 	dir := repo(t)
 	const firstTask, secondTask = "日本語 作業A", "日本語 作業a"
 	legacy, code := Begin(dir, []string{"tracked.txt"}, false, "")
@@ -82,6 +83,7 @@ func TestTaskRecordsCoexistAndSelectIndependentBaselines(t *testing.T) {
 }
 
 func TestTaskRecordsCanPrecedeDefaultRecord(t *testing.T) {
+	t.Parallel()
 	dir := repo(t)
 	result, code := Begin(dir, []string{"tracked.txt"}, false, "CON: 日本語")
 	if code != 0 {
@@ -100,6 +102,7 @@ func TestTaskRecordsCanPrecedeDefaultRecord(t *testing.T) {
 }
 
 func TestTaskNamesRejectUnsafeAndAmbiguousArguments(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	for _, task := range []string{"../outside", `a\b`, "a/b", " 前後", "前後 ", "\t", "改\n行", "a\x00b", string([]byte{0xff})} {
 		t.Run(task, func(t *testing.T) {
@@ -121,6 +124,7 @@ func TestTaskNamesRejectUnsafeAndAmbiguousArguments(t *testing.T) {
 }
 
 func TestTaskRecordsProtectMismatchedAndUnreadableState(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"task_mismatch", "filename_mismatch", "broken", "symlink"} {
 		t.Run(kind, func(t *testing.T) {
 			dir := repo(t)
@@ -177,6 +181,7 @@ func TestTaskRecordsProtectMismatchedAndUnreadableState(t *testing.T) {
 }
 
 func TestTaskSaveRejectsRecordCreatedAfterInitialRead(t *testing.T) {
+	t.Parallel()
 	dir := repo(t)
 	first, code := Begin(dir, []string{"."}, false, "作業")
 	if code != 0 {
@@ -203,6 +208,7 @@ func TestTaskSaveRejectsRecordCreatedAfterInitialRead(t *testing.T) {
 }
 
 func TestTaskSaveRejectsEmptyDirectoryCreatedAfterInitialRead(t *testing.T) {
+	t.Parallel()
 	dir := repo(t)
 	result, code := Begin(dir, []string{"."}, false, "")
 	if code != 0 {

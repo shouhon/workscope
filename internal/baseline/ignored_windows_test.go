@@ -8,6 +8,7 @@ import (
 )
 
 func TestWindowsIncludeIgnoredKeepsUnreadableUnknownAndNewFilesExcluded(t *testing.T) {
+	t.Parallel()
 	dir := repo(t)
 	write(t, dir, "logs/known", "開始時")
 	beginForCheck(t, dir, ".gitignore", "logs")

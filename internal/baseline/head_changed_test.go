@@ -9,6 +9,7 @@ import (
 )
 
 func TestFormatDiagnosticHeadAndDetails(t *testing.T) {
+	t.Parallel()
 	sha1 := strings.Repeat("a", 40)
 	sha256 := strings.Repeat("0123456789abcdef", 4)
 	cases := []struct {
@@ -39,6 +40,7 @@ func TestFormatDiagnosticHeadAndDetails(t *testing.T) {
 }
 
 func TestCheckHeadChangedDetailsAndUnbornTransitions(t *testing.T) {
+	t.Parallel()
 	const (
 		secretBranch  = "secret-branch-24"
 		secretOrphan  = "secret-orphan-24"
@@ -165,6 +167,7 @@ func TestCheckHeadChangedDetailsAndUnbornTransitions(t *testing.T) {
 }
 
 func TestExtendHeadChangedIncludesDetails(t *testing.T) {
+	t.Parallel()
 	dir := extensionRepo(t)
 	testGit(t, dir, "remote", "add", "origin", "https://example.invalid/secret-extend/repo.git")
 	if result, code := Begin(dir, []string{"tracked.txt"}, false, ""); code != 0 {

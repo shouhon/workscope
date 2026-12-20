@@ -8,6 +8,7 @@ import (
 )
 
 func TestWindowsUntrackedCaseOnlyRenameDetected(t *testing.T) {
+	t.Parallel()
 	t.Run("範囲外の未追跡ファイル改名はout_of_scope", func(t *testing.T) {
 		dir := repo(t)
 		write(t, dir, "src/Widget.ts", "export const id = 1\n")
@@ -78,6 +79,7 @@ func TestWindowsUntrackedCaseOnlyRenameDetected(t *testing.T) {
 }
 
 func TestWindowsParentDirectoryAndTrackedCaseOnlyRenameDetected(t *testing.T) {
+	t.Parallel()
 	t.Run("親ディレクトリの大小文字改名を検出する", func(t *testing.T) {
 		dir := repo(t)
 		write(t, dir, "Src/Widget.ts", "export const id = 1\n")
@@ -138,6 +140,7 @@ func TestWindowsParentDirectoryAndTrackedCaseOnlyRenameDetected(t *testing.T) {
 }
 
 func TestWindowsDanglingSymlinkAndIgnoredCaseRename(t *testing.T) {
+	t.Parallel()
 	t.Run("リンク先が存在しないシンボリックリンクでも照合と大小文字改名検出ができる", func(t *testing.T) {
 		dir := repo(t)
 		missingTarget := filepath.Join(t.TempDir(), "does-not-exist.txt")

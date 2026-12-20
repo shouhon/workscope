@@ -6,14 +6,101 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 )
+
+var (
+	repoTemplateOnce sync.Once
+	repoTemplateDir  string
+	repoTemplateErr  error
+)
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if repoTemplateDir != "" {
+		_ = removeTreeWritable(repoTemplateDir)
+	}
+	os.Exit(code)
+}
+
+func removeTreeWritable(root string) error {
+	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			_ = os.Chmod(p, 0600)
+		}
+		return nil
+	})
+	return os.RemoveAll(root)
+}
+
+func copyDirTree(src, dst string) error {
+	return filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, p)
+		if err != nil {
+			return err
+		}
+		if rel == "." {
+			return nil
+		}
+		target := filepath.Join(dst, rel)
+		if d.IsDir() {
+			return os.MkdirAll(target, 0700)
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(target, data, 0600)
+	})
+}
+
+func ensureRepoTemplate() (string, error) {
+	repoTemplateOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "workscope-test-template-*")
+		if err != nil {
+			repoTemplateErr = err
+			return
+		}
+		if _, err := git(dir, nil, "init", "-q"); err != nil {
+			_ = removeTreeWritable(dir)
+			repoTemplateErr = err
+			return
+		}
+		if _, err := git(dir, nil, "config", "core.autocrlf", "false"); err != nil {
+			_ = removeTreeWritable(dir)
+			repoTemplateErr = err
+			return
+		}
+		if err := os.WriteFile(filepath.Join(dir, "tracked.txt"), []byte("開始時の本文\n"), 0600); err != nil {
+			_ = removeTreeWritable(dir)
+			repoTemplateErr = err
+			return
+		}
+		if _, err := git(dir, nil, "add", "."); err != nil {
+			_ = removeTreeWritable(dir)
+			repoTemplateErr = err
+			return
+		}
+		if _, err := git(dir, nil, "-c", "user.name=workscope-test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "検証用"); err != nil {
+			_ = removeTreeWritable(dir)
+			repoTemplateErr = err
+			return
+		}
+		repoTemplateDir = dir
+	})
+	return repoTemplateDir, repoTemplateErr
+}
 
 func testGit(t *testing.T, dir string, args ...string) []byte {
 	t.Helper()
@@ -37,12 +124,14 @@ func write(t *testing.T, dir, name, text string) {
 
 func repo(t *testing.T) string {
 	t.Helper()
+	tmpl, err := ensureRepoTemplate()
+	if err != nil {
+		t.Fatalf("テンプレートリポジトリ準備失敗: %v", err)
+	}
 	dir := t.TempDir()
-	testGit(t, dir, "init", "-q")
-	testGit(t, dir, "config", "core.autocrlf", "false")
-	write(t, dir, "tracked.txt", "開始時の本文\n")
-	testGit(t, dir, "add", ".")
-	commit(t, dir)
+	if err := copyDirTree(tmpl, dir); err != nil {
+		t.Fatalf("テンプレートリポジトリ複製失敗: %v", err)
+	}
 	return dir
 }
 
@@ -72,6 +161,7 @@ func requireFailure(t *testing.T, result Result, code int, issue string) {
 }
 
 func TestBeginRecordsContentIndexAndGitStateWithoutChangingInputs(t *testing.T) {
+	t.Parallel()
 	dir := repo(t)
 	write(t, dir, ".gitignore", "ignored/\ntracked.txt\n")
 	write(t, dir, "ignored/hidden.txt", "記録しない")
@@ -132,6 +222,7 @@ func TestBeginRecordsContentIndexAndGitStateWithoutChangingInputs(t *testing.T) 
 }
 
 func TestBeginProtectsExistingRecordAndReplacesExplicitly(t *testing.T) {
+	t.Parallel()
 	dir := repo(t)
 	first, code := Begin(dir, []string{"tracked.txt"}, false, "")
 	if code != 0 {
@@ -160,6 +251,7 @@ func TestBeginProtectsExistingRecordAndReplacesExplicitly(t *testing.T) {
 }
 
 func TestBeginRejectsForeignStateEvenWithReplace(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"foreign", "unsupported", "broken", "extra", "other_root"} {
 		t.Run(kind, func(t *testing.T) {
 			dir := repo(t)
@@ -209,6 +301,7 @@ func TestBeginRejectsForeignStateEvenWithReplace(t *testing.T) {
 }
 
 func TestAllowNormalizationAndRejection(t *testing.T) {
+	t.Parallel()
 	dir := repo(t)
 	write(t, dir, "src/日本語.txt", "内容")
 	r, err := openRepository(dir)
@@ -235,6 +328,7 @@ func TestAllowNormalizationAndRejection(t *testing.T) {
 }
 
 func TestBeginUnbornAndTrackedDeletionAndKindChange(t *testing.T) {
+	t.Parallel()
 	t.Run("コミット前", func(t *testing.T) {
 		dir := t.TempDir()
 		testGit(t, dir, "init", "-q")
@@ -270,6 +364,7 @@ func TestBeginUnbornAndTrackedDeletionAndKindChange(t *testing.T) {
 }
 
 func TestBeginFromWorktreeSubdirectory(t *testing.T) {
+	t.Parallel()
 	dir := repo(t)
 	worktree := filepath.Join(t.TempDir(), "追加 作業ツリー")
 	testGit(t, dir, "worktree", "add", "-qb", "test-worktree", worktree)
@@ -289,6 +384,7 @@ func TestBeginFromWorktreeSubdirectory(t *testing.T) {
 }
 
 func TestBeginDoesNotFollowLinks(t *testing.T) {
+	t.Parallel()
 	dir := repo(t)
 	outside := t.TempDir()
 	write(t, outside, "secret.txt", "リンク先の本文")
@@ -323,6 +419,7 @@ func TestBeginDoesNotFollowLinks(t *testing.T) {
 }
 
 func TestBeginSubmoduleNeverReportsCompleteSuccess(t *testing.T) {
+	t.Parallel()
 	dir := repo(t)
 	hash := strings.TrimSpace(string(testGit(t, dir, "rev-parse", "HEAD")))
 	testGit(t, dir, "update-index", "--add", "--cacheinfo", "160000,"+hash+",module")
@@ -337,6 +434,7 @@ func TestBeginSubmoduleNeverReportsCompleteSuccess(t *testing.T) {
 }
 
 func TestGitParsersPreserveWhitespaceAndNewlines(t *testing.T) {
+	t.Parallel()
 	name := "空白 日本語/line\n\tname"
 	index, err := parseIndex([]byte("100644 " + strings.Repeat("a", 40) + " 0\t" + name + "\x00"))
 	if err != nil || len(index) != 1 || index[0].Path != name {
@@ -354,6 +452,7 @@ func TestGitParsersPreserveWhitespaceAndNewlines(t *testing.T) {
 }
 
 func TestBeginRejectsFileChangingDuringCapture(t *testing.T) {
+	t.Parallel()
 	dir := repo(t)
 	name := filepath.Join(dir, "large.bin")
 	if err := os.WriteFile(name, make([]byte, 32<<20), 0600); err != nil {

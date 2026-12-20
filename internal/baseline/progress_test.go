@@ -6,6 +6,7 @@ import (
 )
 
 func TestProgressCountsEachSnapshotWithoutIgnoredOrStateFiles(t *testing.T) {
+	t.Parallel()
 	dir := repo(t)
 	write(t, dir, ".gitignore", "ignored/\n")
 	write(t, dir, "ignored/private.txt", "走査しない本文")

@@ -10,6 +10,7 @@ import (
 )
 
 func TestUnreadableAllowFailuresAreSafeAndClassified(t *testing.T) {
+	t.Parallel()
 	secretRoot := filepath.Join(t.TempDir(), "個人名と秘密値")
 	candidate := "skills/sub/validate.py"
 	for _, tc := range []struct {
@@ -42,6 +43,7 @@ func TestUnreadableAllowFailuresAreSafeAndClassified(t *testing.T) {
 }
 
 func TestNormalizeAllowActualNameFailureIsUnknown(t *testing.T) {
+	t.Parallel()
 	dir := repo(t)
 	write(t, dir, "Skills/Sub/validate.py", "内容")
 	r, err := openRepository(dir)

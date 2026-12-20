@@ -9,6 +9,7 @@ import (
 )
 
 func TestBeginUsesExistingEmptyDirectory(t *testing.T) {
+	t.Parallel()
 	for _, task := range []string{"", "日本語 作業"} {
 		for _, replace := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/replace=%t", task, replace), func(t *testing.T) {
@@ -70,6 +71,7 @@ func TestBeginUsesExistingEmptyDirectory(t *testing.T) {
 }
 
 func TestBeginRejectsChangesToInitiallyEmptyDirectory(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"replaced", "removed", "foreign", "hidden", "record", "locked"} {
 		t.Run(kind, func(t *testing.T) {
 			dir := repo(t)

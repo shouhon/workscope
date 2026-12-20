@@ -9,6 +9,7 @@ import (
 )
 
 func TestTrustRepositoryIdentityWithOpenDirectory(t *testing.T) {
+	t.Parallel()
 	dir := repo(t)
 	// ほかの読取ハンドルがある状態でも、同一ルートを実体情報で照合する。
 	opened, err := os.Open(dir)
@@ -28,6 +29,7 @@ func TestTrustRepositoryIdentityWithOpenDirectory(t *testing.T) {
 }
 
 func TestTrustRepositoryIdentityDoesNotReopenPath(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	first, err := trustRepositoryIdentity(dir, "指定先")
 	if err != nil {
@@ -47,6 +49,7 @@ func TestTrustRepositoryIdentityDoesNotReopenPath(t *testing.T) {
 }
 
 func TestTrustRepositoryDisappearanceIsUnknown(t *testing.T) {
+	t.Parallel()
 	dir := repo(t)
 	if result, code := Begin(dir, []string{"future"}, false, ""); code != 0 {
 		t.Fatalf("準備失敗: %d %+v", code, result)
@@ -84,6 +87,7 @@ func TestTrustRepositoryDisappearanceIsUnknown(t *testing.T) {
 }
 
 func TestTrustRepositoryReferenceFailuresAreSafeAndClassified(t *testing.T) {
+	t.Parallel()
 	name := filepath.Join(t.TempDir(), "個人名と秘密値")
 	for _, tc := range []struct {
 		name, code, cause string

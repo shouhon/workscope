@@ -12,6 +12,7 @@ import (
 )
 
 func TestReadEntryFastMatchesReadEntryAtOnWindows(t *testing.T) {
+	t.Parallel()
 	dir := repo(t)
 	write(t, dir, "empty.txt", "")
 	write(t, dir, "large.bin", strings.Repeat("0123456789abcdef", 8*1024)) // 128KB

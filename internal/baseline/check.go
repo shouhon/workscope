@@ -94,7 +94,6 @@ func CheckWithOptions(dir, task string, options Options, observers ...Observer) 
 			cleanupPrefetch()
 			return err
 		}
-		r.options.IncludeIgnored = included
 		if len(included) != 0 {
 			result.Coverage.IgnoredBaselinePaths = included
 			result.Coverage.Included = append(result.Coverage.Included, "explicit_ignored_baseline_paths")
@@ -109,8 +108,10 @@ func CheckWithOptions(dir, task string, options Options, observers ...Observer) 
 				}
 				return prefetchErr
 			}
+			r.options.IncludeIgnored = included
 			current, err = r.stableSnapshotFrom(record.Files, false, prefetchHead, prefetchIndex, firstChecker)
 		} else {
+			r.options.IncludeIgnored = included
 			current, err = r.stableSnapshot(record.Files, false)
 		}
 		if current.Submodules != nil {

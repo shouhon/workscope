@@ -8,6 +8,7 @@ import (
 )
 
 func TestGitDirectParityNormalWorktreePackedRefsAndIndexVersions(t *testing.T) {
+	t.Parallel()
 	dir := repo(t)
 	write(t, dir, "a/alpha.txt", "alpha")
 	write(t, dir, "a/alpha-2.txt", "alpha2")
@@ -95,6 +96,7 @@ func TestGitDirectParityNormalWorktreePackedRefsAndIndexVersions(t *testing.T) {
 }
 
 func TestGitDirectFallsBackOnCorruptIndexAndUnbornHead(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	testGit(t, dir, "init", "-q")
 	r, err := openRepository(dir)

@@ -7,6 +7,7 @@ import (
 )
 
 func TestPureIgnoreMatcherParityWithGitCheckIgnore(t *testing.T) {
+	t.Parallel()
 	dir := repo(t)
 	write(t, dir, ".gitignore", ""+
 		"# comment\n"+
@@ -99,6 +100,7 @@ func TestPureIgnoreMatcherParityWithGitCheckIgnore(t *testing.T) {
 }
 
 func TestPureIgnoreMatcherFallsBackOnPOSIXClass(t *testing.T) {
+	t.Parallel()
 	dir := repo(t)
 	write(t, dir, ".gitignore", "[[:digit:]].txt\n")
 	r, err := openRepository(dir)

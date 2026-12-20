@@ -58,7 +58,9 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
-	os.Exit(m.Run())
+	code := m.Run()
+	cleanupSummaryTemplate()
+	os.Exit(code)
 }
 
 func installTestGit(t *testing.T) (string, string) {

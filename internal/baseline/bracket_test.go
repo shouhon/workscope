@@ -7,6 +7,7 @@ import (
 )
 
 func TestBracketPathsAllowedLiterallyWithoutPatternExpansion(t *testing.T) {
+	t.Parallel()
 	dir := repo(t)
 	write(t, dir, "app/[id]/page.ts", "export default function Page() {}\n")
 	write(t, dir, "app/i/page.ts", "export default function I() {}\n")
@@ -41,6 +42,7 @@ func TestBracketPathsAllowedLiterallyWithoutPatternExpansion(t *testing.T) {
 }
 
 func TestBracketPathsWorkWithExtendAndIncludeIgnored(t *testing.T) {
+	t.Parallel()
 	dir := repo(t)
 	write(t, dir, "app/[id]/page.ts", "sample\n")
 	write(t, dir, "app/i/page.ts", "other\n")
