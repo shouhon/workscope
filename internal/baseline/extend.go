@@ -28,7 +28,7 @@ func (r *repository) extend(names []string, proposed []Allowed, task, reason str
 	if len(added) == 0 {
 		return invalid("指定したパスはすでに許容範囲内です。追加する範囲を指定してください。", "")
 	}
-	current, err := r.stableSnapshot(record.Files)
+	current, err := r.stableSnapshot(record.Files, true)
 	if current.Submodules != nil {
 		result.Coverage.Submodules = current.Submodules
 	}

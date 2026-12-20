@@ -34,10 +34,20 @@ func beneath(name, parent string) bool {
 }
 
 func (r *repository) protected(name string) bool {
-	for _, part := range strings.Split(name, "/") {
-		if samePath(part, ".git") {
+	rest := name
+	for {
+		i := strings.IndexByte(rest, '/')
+		part := rest
+		if i >= 0 {
+			part = rest[:i]
+		}
+		if len(part) == 4 && samePath(part, ".git") {
 			return true
 		}
+		if i < 0 {
+			break
+		}
+		rest = rest[i+1:]
 	}
 	for _, prefix := range r.excluded {
 		if beneath(name, prefix) {

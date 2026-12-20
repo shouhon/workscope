@@ -214,7 +214,7 @@ func gitOperation(args []string) string {
 		switch arg {
 		case "rev-parse", "--show-toplevel", "--path-format=absolute", "--absolute-git-dir", "--git-common-dir",
 			"--verify", "HEAD", "symbolic-ref", "-q", "show-ref", "--quiet", "ls-files", "--stage", "-z",
-			"check-ignore", "--no-index", "--stdin", "status", "--porcelain=v1", "--untracked-files=no",
+			"check-ignore", "--no-index", "-v", "-n", "--stdin", "status", "--porcelain=v1", "--untracked-files=no",
 			"--ignore-submodules=all", "--no-renames":
 			safe = append(safe, arg)
 		default:

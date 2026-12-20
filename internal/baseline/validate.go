@@ -16,13 +16,23 @@ func validReason(reason string) bool {
 }
 
 func hexValue(value string, sizes ...int) bool {
+	matched := false
 	for _, size := range sizes {
 		if len(value) == size {
-			_, err := hex.DecodeString(value)
-			return err == nil && value == strings.ToLower(value)
+			matched = true
+			break
 		}
 	}
-	return false
+	if !matched {
+		return false
+	}
+	for i := 0; i < len(value); i++ {
+		c := value[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
 }
 
 // 保存データの欠落や不正なパスを、変更なしという判定へ流さない。

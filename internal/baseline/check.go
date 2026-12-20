@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"reflect"
 	"sort"
+	"sync"
 )
 
 // Check は開始記録と現在の状態を照合する。対象と開始記録には書き込まない。
@@ -35,15 +36,50 @@ func CheckWithOptions(dir, task string, options Options, observers ...Observer) 
 		defer r.fs.Close()
 		result.Root = r.root
 		progress.stage("開始記録の確認")
-		data, err := r.existing(task)
-		if err != nil {
-			return err
+		var (
+			data          []byte
+			verifiedState map[string]verifiedRecord
+			stateErr      error
+			prefetchHead  string
+			prefetchIndex []IndexEntry
+			prefetchErr   error
+			firstChecker  *ignoreChecker
+			prefetchWG    sync.WaitGroup
+			prefetched    bool
+		)
+		// 状態保存先が存在する場合のみ、開始記録の検証と Pass 1 開始の Git 取得・check-ignore 起動を並行する。
+		// 記録のエラーは必ず優先し、異常時は先行取得結果を破棄して回収する。
+		if info, statErr := r.fs.Lstat(stateName); statErr == nil && info.IsDir() {
+			prefetched = true
+			firstChecker = r.newIgnoreChecker()
+			firstChecker.prestart()
+			prefetchWG.Add(1)
+			go func() {
+				defer prefetchWG.Done()
+				prefetchHead, prefetchIndex, prefetchErr = r.headAndIndex()
+			}()
+		}
+		data, verifiedState, stateErr = r.existingWithCache(task, nil)
+		cleanupPrefetch := func() {
+			if prefetched {
+				prefetchWG.Wait()
+				if firstChecker != nil {
+					_ = firstChecker.close()
+					firstChecker = nil
+				}
+			}
+		}
+		if stateErr != nil {
+			cleanupPrefetch()
+			return stateErr
 		}
 		if data == nil {
+			cleanupPrefetch()
 			return fail("baseline_missing", "指定した開始記録がありません。同じタスク名を指定して begin --allow <対象> を実行してください。", stateName+"/"+RecordName(task))
 		}
 		var record Record
 		if err := json.Unmarshal(data, &record); err != nil {
+			cleanupPrefetch()
 			return fail("baseline_unreadable", "開始記録を解析できません。", stateName+"/"+RecordName(task))
 		}
 		result.BaselineID = record.ID
@@ -52,6 +88,7 @@ func CheckWithOptions(dir, task string, options Options, observers ...Observer) 
 		result.ScopeExtensions = record.ScopeExtensions
 		included, err := r.includeIgnoredPaths(options.IncludeIgnored, record.Files)
 		if err != nil {
+			cleanupPrefetch()
 			return err
 		}
 		r.options.IncludeIgnored = included
@@ -60,7 +97,19 @@ func CheckWithOptions(dir, task string, options Options, observers ...Observer) 
 			result.Coverage.Included = append(result.Coverage.Included, "explicit_ignored_baseline_paths")
 			result.Coverage.Excluded[0] = "other_ignored_untracked_files"
 		}
-		current, err := r.stableSnapshot(record.Files)
+		var current snapshot
+		if prefetched {
+			prefetchWG.Wait()
+			if prefetchErr != nil {
+				if firstChecker != nil {
+					_ = firstChecker.close()
+				}
+				return prefetchErr
+			}
+			current, err = r.stableSnapshotFrom(record.Files, false, prefetchHead, prefetchIndex, firstChecker)
+		} else {
+			current, err = r.stableSnapshot(record.Files, false)
+		}
 		if current.Submodules != nil {
 			result.Coverage.Submodules = current.Submodules
 		}
@@ -78,7 +127,7 @@ func CheckWithOptions(dir, task string, options Options, observers ...Observer) 
 		progress.stage("開始後の変更の照合")
 		result.compare(record, current)
 		progress.stage("開始記録の再確認")
-		confirmed, err := r.existing(task)
+		confirmed, _, err := r.existingWithCache(task, verifiedState)
 		if err != nil || !bytes.Equal(data, confirmed) {
 			return fail("baseline_changed", "照合中に開始記録が変化したか、読み取れなくなりました。再実行してください。", stateName+"/"+RecordName(task))
 		}

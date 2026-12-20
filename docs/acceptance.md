@@ -2,6 +2,16 @@
 
 [要件定義書の受入条件](requirements.md#6-受入条件)を、Goの自動テストとビルド済み実行ファイルの確認へ対応付ける。要件文書は元の定義を保持し、開発状況は[開発計画](development-plan.md)で管理する。
 
+## 残存ボトルネックのプロファイル調査と非破壊な高速化（2026-12-20、Issue #25）
+
+[Issue #25](https://github.com/shouhon/workscope/issues/25)を採用し、既存の判定・終了コード（0・1・2・64）・JSON出力スキーマ・全件内容ハッシュ・2回取得の整合性契約・大小文字改名検出（#18）・角括弧パス個別指定（#19）・無視対象既知ファイル照合（#11）・`head_changed` の `--verbose` 詳細（#24）を一切損なわずに高速化した。互換性を維持する性能改善としてCLI版を `0.14.1` から `0.14.2` へ更新した。
+
+- 基点は `230c5948cc3d61091ed7456c0345e117406e80a0`。必須検証 `pwsh -NoProfile -File ./scripts/verify.ps1`、ミューテーションテスト `pwsh -NoProfile -File ./scripts/test-mutation.ps1`（変異6件すべて検出）、並列化経路への `go test -race` を実行し、すべて成功した。
+- 整形、`go vet`、全Goテスト（`internal/baseline`・`internal/cli`）、Windowsビルド、版表示（`workscope 0.14.2`）、総合・個別ヘルプ、通常・worktreeの実行ファイル受入確認、Release判定・公開保護の検査が成功した。ローカル実行ファイル `dist/workscope.exe` のSHA-256は `9727A202410C0C42300E3E21F19343ADCC2EE08385CC0D144037CC4B7B3865A3`。
+- 合成リポジトリ（追跡済み 1,434件・無視対象 3,420件・`.workscope` 117件 / 計 40.1MB・深さ4階層、Windows 11・16論理コア）での `workscope check --json-summary --no-progress` 実測は、変更前（`0.14.1`）の `6.130秒`（内訳：直列ファイル読取＋ハッシュ 1.53秒、BFS走査＋`check-ignore` 1.46秒、基本 `git` 10回 0.99秒、`safeParents` 0.72秒、`exactRelPath` 0.50秒、`.workscope` 117件×2回 約0.60秒、`openRepository` 0.28秒）から、変更後（`0.14.2`）の `0.833〜0.937秒`（5回実測：0.937s / 0.853s / 0.837s / 0.860s / 0.833s、約86%短縮・約7.2倍高速化）へ短縮され、JSON出力と終了コード0が完全一致した。
+- 新規追加の `TestPersistentCheckIgnoreHandlesEscapedBangAndLargeBatches` と `TestReadStateCacheDetectsTamperedSiblingRecord` で、常駐 `check-ignore` における否定ルール・エスケープ感嘆符 `\\!bang.txt`・300件超バッチの非デッドロック、および並列 `readState` と再確認ダイジェストキャッシュにおける別タスク破損の検出を確認した。
+- 未確認事項：Issue #25 記載の実リポジトリ実体での直接再計測、および配布公開後の Scoop 更新確認。外部依存は追加していない。
+
 ## HEAD変更診断での開始時・照合時HEADの表示（2026-12-19、Issue #24）
 
 [Issue #24](https://github.com/shouhon/workscope/issues/24)を採用し、`check` および `begin --extend` の `head_changed` 診断で、`--verbose` 指定時のみ比較に使った開始時と照合時の完全なHEADコミットIDを確認できるようにした。診断表示の改善としてCLI版を `0.14.0` から `0.14.1` へ更新した。保存・JSON形式（`schema_version: 1`）、`--verbose` なしの通常出力・`details` 省略、判定・終了コード2・件数の扱い、既存記録とGit状態の非破壊性は維持する。

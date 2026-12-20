@@ -94,3 +94,82 @@ func TestWalkSkipsCheckIgnoreForTrackedOnlyLeafDirectories(t *testing.T) {
 		}
 	}
 }
+
+func TestPersistentCheckIgnoreHandlesEscapedBangAndLargeBatches(t *testing.T) {
+	dir := repo(t)
+	write(t, dir, ".gitignore", "*.tmp\n!keep.tmp\n\\!bang.txt\nignored_dir/\n")
+	write(t, dir, "ignored_dir/secret.txt", "無視対象")
+	write(t, dir, "sub/tracked.txt", "追跡済み")
+	testGit(t, dir, "add", ".gitignore", "sub/tracked.txt")
+	commit(t, dir)
+
+	// エスケープされた ! と否定ルール、およびパイプバッファを超える件数の未追跡・無視候補を混在させる。
+	write(t, dir, "!bang.txt", "エスケープされた感嘆符で無視")
+	write(t, dir, "sub/!bang.txt", "サブディレクトリでも無視")
+	write(t, dir, "keep.tmp", "否定ルールで追跡対象")
+	write(t, dir, "skip.tmp", "無視対象")
+	for i := 0; i < 300; i++ {
+		write(t, dir, fmt.Sprintf("sub/noise_%03d.tmp", i), "大量無視候補")
+	}
+	write(t, dir, "sub/visible.txt", "大量バッチ内の有効ファイル")
+
+	result, code := Begin(dir, []string{"sub"}, false, "")
+	if code != 0 || !result.Coverage.Complete {
+		t.Fatalf("begin に失敗しました: code=%d result=%+v", code, result)
+	}
+	record, _ := readRecord(t, dir)
+	recorded := map[string]bool{}
+	for _, entry := range record.Files {
+		recorded[entry.Path] = true
+	}
+	for _, want := range []string{"keep.tmp", "sub/tracked.txt", "sub/visible.txt"} {
+		if !recorded[want] {
+			t.Fatalf("記録されるべきパスがありません: %s", want)
+		}
+	}
+	for _, unwanted := range []string{"!bang.txt", "sub/!bang.txt", "skip.tmp", "ignored_dir/secret.txt", "sub/noise_000.tmp", "sub/noise_299.tmp"} {
+		if recorded[unwanted] {
+			t.Fatalf("無視されるべきパスが記録されました: %s", unwanted)
+		}
+	}
+	checked, checkCode := Check(dir, "")
+	if checkCode != 0 || checked.Status != "within_scope" || !checked.Coverage.Complete {
+		t.Fatalf("check に失敗しました: code=%d result=%+v", checkCode, checked)
+	}
+}
+
+func TestReadStateCacheDetectsTamperedSiblingRecord(t *testing.T) {
+	dir := repo(t)
+	write(t, dir, "a.txt", "alpha")
+	testGit(t, dir, "add", "a.txt")
+	commit(t, dir)
+
+	for i := 0; i < 6; i++ {
+		task := fmt.Sprintf("task-%02d", i)
+		res, code := Begin(dir, []string{"a.txt"}, false, task)
+		if code != 0 {
+			t.Fatalf("タスク %s の begin 失敗: %+v", task, res)
+		}
+	}
+	r, err := openRepository(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.fs.Close()
+
+	data, verified, err := r.existingWithCache("task-00", nil)
+	if err != nil || data == nil || len(verified) != 6 {
+		t.Fatalf("初回読み込みに失敗: len=%d err=%v", len(verified), err)
+	}
+	// 変更がなければキャッシュ経由で同じバイト列を確認できる。
+	confirmed, _, err := r.existingWithCache("task-00", verified)
+	if err != nil || string(confirmed) != string(data) {
+		t.Fatalf("無変更時の再確認に失敗: err=%v", err)
+	}
+	// 別タスクの記録が破損した場合はキャッシュに騙されず foreign_state を返す。
+	otherPath := filepath.Join(".workscope", RecordName("task-03"))
+	write(t, dir, otherPath, "{broken json")
+	if _, _, err := r.existingWithCache("task-00", verified); err == nil {
+		t.Fatal("破損した別タスク記録を見落としました")
+	}
+}
