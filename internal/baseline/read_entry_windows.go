@@ -5,6 +5,7 @@ package baseline
 import (
 	"encoding/hex"
 	"hash"
+	"os"
 	"runtime"
 	"strings"
 	"syscall"
@@ -103,16 +104,21 @@ func queryFileAllInfo(h syscall.Handle, scratch []byte) (*ntFileAllInfoHeader, [
 	return nil, nil, false
 }
 
-// readEntryFast は親ディレクトリの開いたハンドルを基準に NtCreateFile(FILE_OPEN_REPARSE_POINT) で
-// 単一オープンし、リンクをたどらずに通常ファイルの全内容 SHA-256 と前後メタデータ・改名/削除有無を確認する。
-// 通常ファイル以外の種別や特殊エラー時は handled=false を返し、従来の os.Root 経路へ安全に委ねる。
-func (r *repository) readEntryFast(dir *dirHandle, target, name string, hasher hash.Hash, buf, nameBuf []byte) (Entry, bool, error) {
-	if dir == nil || dir.dirFile == nil || target == "" || target == "." || target == ".." || strings.ContainsAny(target, `/\:`) {
-		return Entry{}, false, nil
+const (
+	statusObjectNameNotFound = 0xC0000034
+	statusObjectPathNotFound = 0xC000003A
+)
+
+// 開いた親から一要素だけを開く。再解析ポイント自体が返るため、呼び出し側で種別を確認する。
+// FILE_READ_DATA はディレクトリでは FILE_LIST_DIRECTORY。拡張属性やアクセス制御情報は要求しない。
+func openReadChild(parent *os.File, target string, attributes, options uint32) (syscall.Handle, uint32) {
+	const statusInvalidParameter = 0xC000000D
+	if parent == nil || target == "" || target == "." || target == ".." || strings.ContainsAny(target, `/\:`) {
+		return syscall.InvalidHandle, statusInvalidParameter
 	}
 	u16, err := syscall.UTF16FromString(target)
-	if err != nil || len(u16) < 2 {
-		return Entry{}, false, nil
+	if err != nil || len(u16) < 2 || len(u16) > 0xffff/2 {
+		return syscall.InvalidHandle, statusInvalidParameter
 	}
 	us := ntUnicodeString{
 		Length:        uint16((len(u16) - 1) * 2),
@@ -121,8 +127,9 @@ func (r *repository) readEntryFast(dir *dirHandle, target, name string, hasher h
 	}
 	oa := ntObjectAttributes{
 		Length:        uint32(unsafe.Sizeof(ntObjectAttributes{})),
-		RootDirectory: syscall.Handle(dir.dirFile.Fd()),
+		RootDirectory: syscall.Handle(parent.Fd()),
 		ObjectName:    &us,
+		Attributes:    attributes,
 	}
 	const (
 		fileReadData              = 0x0001
@@ -132,12 +139,6 @@ func (r *repository) readEntryFast(dir *dirHandle, target, name string, hasher h
 		fileOpen                  = 0x00000001
 		fileOpenReparsePoint      = 0x00200000
 		fileSynchronousIONonAlert = 0x00000020
-		fileSequentialOnly        = 0x00000004
-		statusObjectNameNotFound  = 0xC0000034
-		statusObjectPathNotFound  = 0xC000003A
-		statusEndOfFile           = 0xC0000011
-		fileTypeDisk              = 1
-		fileAttributeDevice       = 0x00000040
 	)
 	var h syscall.Handle
 	var iosb ntIOStatusBlock
@@ -150,16 +151,31 @@ func (r *repository) readEntryFast(dir *dirHandle, target, name string, hasher h
 		0,
 		uintptr(fileShareAll),
 		uintptr(fileOpen),
-		uintptr(fileOpenReparsePoint|fileSynchronousIONonAlert|fileSequentialOnly),
+		uintptr(fileOpenReparsePoint|fileSynchronousIONonAlert|options),
 		0,
 		0,
 	)
-	runtime.KeepAlive(dir.dirFile)
+	runtime.KeepAlive(parent)
 	runtime.KeepAlive(u16)
 	runtime.KeepAlive(&us)
 	runtime.KeepAlive(&oa)
-	if int32(st) < 0 {
-		code := uint32(st)
+	return h, uint32(st)
+}
+
+// readEntryFast は通常ファイルの全内容 SHA-256 と前後メタデータ・改名/削除有無を確認する。
+// 通常ファイル以外の種別や特殊エラー時は handled=false を返し、従来の os.Root 経路へ安全に委ねる。
+func (r *repository) readEntryFast(dir *dirHandle, target, name string, hasher hash.Hash, buf, nameBuf []byte) (Entry, bool, error) {
+	const (
+		fileSequentialOnly  = 0x00000004
+		statusEndOfFile     = 0xC0000011
+		fileTypeDisk        = 1
+		fileAttributeDevice = 0x00000040
+	)
+	if dir == nil {
+		return Entry{}, false, nil
+	}
+	h, code := openReadChild(dir.dirFile, target, 0, fileSequentialOnly)
+	if int32(code) < 0 {
 		if code == statusObjectNameNotFound || code == statusObjectPathNotFound {
 			return Entry{Path: name, Kind: "missing"}, true, nil
 		}

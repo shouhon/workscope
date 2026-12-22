@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"reflect"
 	"sort"
 	"sync"
@@ -36,51 +37,48 @@ func CheckWithOptions(dir, task string, options Options, observers ...Observer) 
 		defer r.fs.Close()
 		result.Root = r.root
 		progress.stage("開始記録の確認")
+		// 存在確認のために別の権限で開き直さず、このハンドルから一覧と記録を読む。
+		stateDir, err := r.openStateDirectory()
+		if err != nil {
+			return err
+		}
+		missing := func() error {
+			return fail("baseline_missing", "指定した開始記録がありません。同じタスク名を指定して begin --allow <対象> を実行してください。", stateName+"/"+RecordName(task))
+		}
+		if stateDir.handle == nil {
+			return missing()
+		}
+		defer stateDir.handle.Close()
 		var (
-			data           []byte
-			selectedRecord *Record
-			verifiedState  map[string]verifiedRecord
-			stateErr       error
-			prefetchHead   string
-			prefetchIndex  []IndexEntry
-			prefetchErr    error
-			firstChecker   *ignoreChecker
-			prefetchWG     sync.WaitGroup
-			prefetched     bool
+			prefetchHead  string
+			prefetchIndex []IndexEntry
+			prefetchErr   error
+			prefetchWG    sync.WaitGroup
 		)
 		// 状態保存先が存在する場合のみ、開始記録の検証と Pass 1 開始の Git 取得・check-ignore 起動を並行する。
 		// 記録のエラーは必ず優先し、異常時は先行取得結果を破棄して回収する。
-		if info, statErr := r.fs.Lstat(stateName); statErr == nil && info.IsDir() {
-			prefetched = true
-			firstChecker = r.newIgnoreChecker()
-			firstChecker.prestart()
-			prefetchWG.Add(1)
-			go func() {
-				defer prefetchWG.Done()
-				prefetchHead, prefetchIndex, prefetchErr = r.headAndIndex()
-			}()
-		}
-		data, selectedRecord, verifiedState, stateErr = r.existingWithCacheRecord(task, nil)
+		firstChecker := r.newIgnoreChecker()
+		firstChecker.prestart()
+		prefetchWG.Go(func() {
+			prefetchHead, prefetchIndex, prefetchErr = r.headAndIndex()
+		})
+		state, stateErr := r.loadOpenedState(stateDir, task, false, nil, true)
 		cleanupPrefetch := func() {
-			if prefetched {
-				prefetchWG.Wait()
-				if firstChecker != nil {
-					_ = firstChecker.close()
-					firstChecker = nil
-				}
-			}
+			prefetchWG.Wait()
+			_ = firstChecker.close()
 		}
 		if stateErr != nil {
 			cleanupPrefetch()
 			return stateErr
 		}
+		data := state.data
 		if data == nil {
 			cleanupPrefetch()
-			return fail("baseline_missing", "指定した開始記録がありません。同じタスク名を指定して begin --allow <対象> を実行してください。", stateName+"/"+RecordName(task))
+			return missing()
 		}
 		var record Record
-		if selectedRecord != nil {
-			record = *selectedRecord
+		if state.record != nil {
+			record = *state.record
 		} else if err := json.Unmarshal(data, &record); err != nil {
 			cleanupPrefetch()
 			return fail("baseline_unreadable", "開始記録を解析できません。", stateName+"/"+RecordName(task))
@@ -99,21 +97,13 @@ func CheckWithOptions(dir, task string, options Options, observers ...Observer) 
 			result.Coverage.Included = append(result.Coverage.Included, "explicit_ignored_baseline_paths")
 			result.Coverage.Excluded[0] = "other_ignored_untracked_files"
 		}
-		var current snapshot
-		if prefetched {
-			prefetchWG.Wait()
-			if prefetchErr != nil {
-				if firstChecker != nil {
-					_ = firstChecker.close()
-				}
-				return prefetchErr
-			}
-			r.options.IncludeIgnored = included
-			current, err = r.stableSnapshotFrom(record.Files, false, prefetchHead, prefetchIndex, firstChecker)
-		} else {
-			r.options.IncludeIgnored = included
-			current, err = r.stableSnapshot(record.Files, false)
+		prefetchWG.Wait()
+		if prefetchErr != nil {
+			_ = firstChecker.close()
+			return prefetchErr
 		}
+		r.options.IncludeIgnored = included
+		current, err := r.stableSnapshotFrom(record.Files, false, prefetchHead, prefetchIndex, firstChecker)
 		if current.Submodules != nil {
 			result.Coverage.Submodules = current.Submodules
 		}
@@ -131,9 +121,13 @@ func CheckWithOptions(dir, task string, options Options, observers ...Observer) 
 		progress.stage("開始後の変更の照合")
 		result.compare(record, current)
 		progress.stage("開始記録の再確認")
-		confirmed, _, err := r.existingWithCache(task, verifiedState)
+		recheck, err := r.existingWithCache(task, state.verified)
+		confirmed := recheck.data
 		if err != nil || !bytes.Equal(data, confirmed) {
-			return fail("baseline_changed", "照合中に開始記録が変化したか、読み取れなくなりました。再実行してください。", stateName+"/"+RecordName(task))
+			return stateChanged("baseline_changed", "照合中に開始記録が変化したか、読み取れなくなりました。", stateName+"/"+RecordName(task), err)
+		}
+		if !os.SameFile(state.directory, recheck.directory) {
+			return fail("state_changed", "照合中に状態保存先の実体が変化しました。", stateName)
 		}
 		return nil
 	}()

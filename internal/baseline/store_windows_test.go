@@ -66,6 +66,10 @@ func TestWindowsUnreadableEmptyStateIsNotInitialized(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireFailure(t, result, code, "state_unreadable")
+	issue := result.Issues[0]
+	if issue.Operation != "open_state" || issue.Cause != "sharing_violation" || issue.OSError != 32 {
+		t.Fatalf("保存先の共有違反を他の権限不足と区別できません: %+v", issue)
+	}
 	if code != 2 || result.Coverage.Complete {
 		t.Fatalf("読取不能を成功扱いしました: %d %+v", code, result)
 	}
@@ -124,6 +128,10 @@ func TestWindowsListUnreadableRecordIsUnknown(t *testing.T) {
 	}
 	if code != 2 || result.Status != "unknown" || len(result.Issues) != 1 || result.Issues[0].Code != "state_unreadable" || len(result.Records) != 0 {
 		t.Fatalf("読取不能を正常な0件にしました: %d %+v", code, result)
+	}
+	issue := result.Issues[0]
+	if issue.Operation != "open_record" || issue.Cause != "sharing_violation" || issue.OSError != 32 || strings.Contains(issue.Details, dir) {
+		t.Fatalf("記録の共有違反の診断が不正です: %+v", issue)
 	}
 	if !bytes.Equal(before, taskData(t, dir, "")) {
 		t.Fatal("読取不能の一覧が記録を変更しました")

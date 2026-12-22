@@ -4,10 +4,13 @@ package baseline
 const SchemaVersion = 1
 
 type Issue struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
-	Path    string `json:"path,omitempty"`
-	Details string `json:"details,omitempty"`
+	Code      string `json:"code"`
+	Message   string `json:"message"`
+	Path      string `json:"path,omitempty"`
+	Details   string `json:"details,omitempty"`
+	Operation string `json:"operation,omitempty"`
+	Cause     string `json:"cause,omitempty"`
+	OSError   uint64 `json:"os_error,omitempty"`
 }
 
 // Options は今回の実行の指定。Gitの信頼設定は開始記録へ保存しない。

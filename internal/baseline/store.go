@@ -50,24 +50,17 @@ func (r *repository) existing(task string) ([]byte, error) {
 	return selected, err
 }
 
-func (r *repository) existingWithCache(task string, cache map[string]verifiedRecord) ([]byte, map[string]verifiedRecord, error) {
-	data, _, verified, err := r.existingWithCacheRecord(task, cache)
-	return data, verified, err
-}
-
-func (r *repository) existingWithCacheRecord(task string, cache map[string]verifiedRecord) ([]byte, *Record, map[string]verifiedRecord, error) {
-	state, err := r.loadStateWithCache(task, false, cache, cache == nil)
+func (r *repository) existingWithCache(task string, cache map[string]verifiedRecord) (stateSnapshot, error) {
+	state, err := r.loadStateWithCache(task, false, cache, false)
 	if state.handle != nil {
-		defer state.handle.Close()
+		state.handle.Close()
+		state.handle = nil
 	}
-	return state.data, state.record, state.verified, err
+	return state, err
 }
 
 func (r *repository) existingRecords(task string) ([]byte, []RecordSummary, error) {
-	state, err := r.loadStateWithCache(task, false, nil, false)
-	if state.handle != nil {
-		defer state.handle.Close()
-	}
+	state, err := r.existingWithCache(task, nil)
 	return state.data, state.records, err
 }
 
@@ -85,6 +78,13 @@ type stateSnapshot struct {
 	handle    *os.File
 }
 
+// handle から一覧を一度だけ読み、保存処理が終わるまで実体を保持する。
+// Windows は子も handle から直接開き、それ以外では root を使う。
+type stateDirectory struct {
+	root   *os.Root
+	handle *os.File
+}
+
 func directoryIdentity(dir *os.Root) (os.FileInfo, error) {
 	file, err := dir.Open(".")
 	if err != nil {
@@ -95,18 +95,27 @@ func directoryIdentity(dir *os.Root) (os.FileInfo, error) {
 	return file.Stat()
 }
 
-func (r *repository) sameStateDirectory(expected os.FileInfo) bool {
-	info, err := r.fs.Lstat(stateName)
-	if err != nil || info.Mode().Type() != os.ModeDir {
-		return false
-	}
-	file, err := r.fs.Open(stateName)
+func (r *repository) verifyStateDirectory(expected os.FileInfo) error {
+	const message = "確認中に状態保存先が変化しました。"
+	dir, err := r.openStateDirectory()
 	if err != nil {
-		return false
+		return stateChanged("state_changed", "状態保存先の実体を再確認できません。", stateName, err)
 	}
-	defer file.Close()
-	current, err := file.Stat()
-	return err == nil && os.SameFile(expected, current)
+	if dir.handle == nil {
+		return stateFailure("state_changed", "verify_state", message, stateName, fs.ErrNotExist)
+	}
+	if dir.root != nil {
+		defer dir.root.Close()
+	}
+	defer dir.handle.Close()
+	current, err := dir.handle.Stat()
+	if err != nil {
+		return stateFailure("state_changed", "verify_state", "状態保存先の実体を再確認できません。", stateName, err)
+	}
+	if !plainStateObject(current, os.ModeDir) || !os.SameFile(expected, current) {
+		return fail("state_changed", message, stateName)
+	}
+	return nil
 }
 
 func (r *repository) loadState(task string, allowEmpty bool) (stateSnapshot, error) {
@@ -114,53 +123,48 @@ func (r *repository) loadState(task string, allowEmpty bool) (stateSnapshot, err
 }
 
 func (r *repository) loadStateWithCache(task string, allowEmpty bool, cache map[string]verifiedRecord, decodeTarget bool) (stateSnapshot, error) {
-	state := stateSnapshot{records: []RecordSummary{}}
-	info, err := r.fs.Lstat(stateName)
-	if errors.Is(err, fs.ErrNotExist) {
-		return state, nil
+	dir, err := r.openStateDirectory()
+	if err != nil || dir.handle == nil {
+		return stateSnapshot{records: []RecordSummary{}}, err
 	}
-	if err != nil {
-		return state, fail("state_unreadable", "状態保存先を参照できません。", stateName)
-	}
-	if info.Mode().Type() != os.ModeDir {
-		return state, fail("foreign_state", ".workscope が通常の専用ディレクトリではありません。", stateName)
-	}
-	dir, err := r.fs.OpenRoot(stateName)
-	if err != nil {
-		return state, fail("state_unreadable", "状態保存先を開けません。", stateName)
-	}
-	defer dir.Close()
-	state.handle, err = dir.Open(".")
-	if err != nil {
-		return state, fail("state_unreadable", "状態保存先の実体を開けません。", stateName)
+	return r.loadOpenedState(dir, task, allowEmpty, cache, decodeTarget)
+}
+
+func (r *repository) loadOpenedState(dir stateDirectory, task string, allowEmpty bool, cache map[string]verifiedRecord, decodeTarget bool) (stateSnapshot, error) {
+	if dir.root != nil {
+		defer dir.root.Close()
 	}
 	// 保存までハンドルを保持し、削除後に同じ識別子が再利用されることを防ぐ。
-	state.directory, err = state.handle.Stat()
+	state := stateSnapshot{handle: dir.handle}
+	var err error
+	state.directory, err = dir.handle.Stat()
 	if err != nil {
-		return state, fail("state_unreadable", "状態保存先の実体を確認できません。", stateName)
+		return state, stateFailure("state_unreadable", "stat_identity", "状態保存先の実体を確認できません。", stateName, err)
 	}
-	if !r.sameStateDirectory(state.directory) {
-		return state, fail("state_changed", "確認中に状態保存先が変化しました。", stateName)
+	if !plainStateObject(state.directory, os.ModeDir) {
+		return state, fail("foreign_state", ".workscope が通常の専用ディレクトリではありません。", stateName)
+	}
+	if err := r.verifyStateDirectory(state.directory); err != nil {
+		return state, err
 	}
 	state.data, state.record, state.records, state.verified, err = r.readState(dir, task, false, allowEmpty, "", cache, decodeTarget)
+	if err == nil {
+		err = r.verifyStateDirectory(state.directory)
+	}
 	return state, err
 }
 
-func readRegularStateFile(dir *os.Root, name string) ([]byte, error) {
-	f, err := dir.Open(name)
+func readRegularStateFile(dir stateDirectory, name string) ([]byte, error) {
+	f, err := dir.openRecord(name)
 	if err != nil {
-		// シンボリックリンクや特殊種別による Open 失敗を foreign_state として区別する。
-		if info, statErr := dir.Lstat(name); statErr == nil && !info.Mode().IsRegular() {
-			return nil, fail("foreign_state", "workscopeの正常な開始記録を確認できません。", stateName+"/"+name)
-		}
-		return nil, fail("state_unreadable", "開始記録を読み取れません。", stateName+"/"+name)
+		return nil, stateFailure("state_unreadable", "open_record", "開始記録を開けません。", stateName+"/"+name, err)
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil {
-		return nil, fail("state_unreadable", "開始記録を参照できません。", stateName+"/"+name)
+		return nil, stateFailure("state_unreadable", "stat_record", "開始記録を参照できません。", stateName+"/"+name, err)
 	}
-	if !info.Mode().IsRegular() {
+	if !plainStateObject(info, 0) {
 		return nil, fail("foreign_state", "workscopeの正常な開始記録を確認できません。", stateName+"/"+name)
 	}
 	size := info.Size()
@@ -180,22 +184,17 @@ func readRegularStateFile(dir *os.Root, name string) ([]byte, error) {
 			break
 		}
 		if readErr != nil {
-			return nil, fail("state_unreadable", "開始記録を読み取れません。", stateName+"/"+name)
+			return nil, stateFailure("state_unreadable", "read_record", "開始記録を読み取れません。", stateName+"/"+name, readErr)
 		}
 	}
 	return buf, nil
 }
 
 // 保存時だけ、自分が作成したロックと一時ファイルを検査対象から除く。
-func (r *repository) readState(dir *os.Root, task string, locked, allowEmpty bool, temporary string, cache map[string]verifiedRecord, decodeTarget bool) ([]byte, *Record, []RecordSummary, map[string]verifiedRecord, error) {
-	file, err := dir.Open(".")
+func (r *repository) readState(dir stateDirectory, task string, locked, allowEmpty bool, temporary string, cache map[string]verifiedRecord, decodeTarget bool) ([]byte, *Record, []RecordSummary, map[string]verifiedRecord, error) {
+	children, err := dir.handle.ReadDir(-1)
 	if err != nil {
-		return nil, nil, nil, nil, fail("state_unreadable", "状態保存先を読み取れません。", stateName)
-	}
-	children, err := file.ReadDir(-1)
-	file.Close()
-	if err != nil {
-		return nil, nil, nil, nil, fail("state_unreadable", "状態保存先の一覧を読み取れません。", stateName)
+		return nil, nil, nil, nil, stateFailure("state_unreadable", "list_state", "状態保存先の一覧を読み取れません。", stateName, err)
 	}
 	if len(children) == 0 && !allowEmpty {
 		return nil, nil, nil, nil, fail("foreign_state", "既存の .workscope は空で、workscope用の開始記録を確認できません。保存先は変更していません。通常の空ディレクトリは begin --allow <対象> で利用できます。次の編集前に begin を実行し、成功を確認してください。編集後に作った記録で過去の変更を検証済みにしないでください。", stateName)
@@ -209,6 +208,9 @@ func (r *repository) readState(dir *os.Root, task string, locked, allowEmpty boo
 		}
 		if name != recordName && !(strings.HasPrefix(name, "task-") && strings.HasSuffix(name, ".json") && hexValue(strings.TrimSuffix(strings.TrimPrefix(name, "task-"), ".json"), 64)) {
 			return nil, nil, nil, nil, fail("foreign_state", "状態保存先に開始記録以外のファイルがあります。既存の内容を確認してください。", stateName)
+		}
+		if !child.Type().IsRegular() {
+			return nil, nil, nil, nil, fail("foreign_state", "workscopeの正常な開始記録を確認できません。", stateName+"/"+name)
 		}
 		names = append(names, name)
 	}
@@ -318,45 +320,56 @@ func (r *repository) save(record Record, previous stateSnapshot) error {
 			if errors.Is(err, fs.ErrExist) {
 				return fail("state_changed", "保存前に状態保存先が作成されました。既存の内容は変更しません。", stateName)
 			}
-			return fail("save_failed", "専用の状態保存先を作成できません。既存の内容は変更しません。", stateName)
+			return stateFailure("save_failed", "create_state", "専用の状態保存先を作成できません。既存の内容は変更しません。", stateName, err)
 		}
 		created = true
 	}
 	info, err := r.fs.Lstat(stateName)
-	if err != nil || info.Mode().Type() != os.ModeDir {
+	if err != nil {
+		return stateFailure("state_changed", "stat_state", "保存前に状態保存先を確認できません。", stateName, err)
+	}
+	if !plainStateObject(info, os.ModeDir) {
 		return fail("state_changed", "状態保存先が変化しました。", stateName)
 	}
 	dir, err := r.fs.OpenRoot(stateName)
 	if err != nil {
-		return fail("save_failed", "状態保存先を開けません。", stateName)
+		return stateFailure("save_failed", "open_state", "保存のために状態保存先を開けません。", stateName, err)
 	}
 	defer dir.Close()
 	identity, err := directoryIdentity(dir)
 	if err != nil {
-		return fail("save_failed", "状態保存先の実体を確認できません。", stateName)
+		return stateFailure("save_failed", "stat_identity", "状態保存先の実体を確認できません。", stateName, err)
 	}
-	if previous.directory != nil && !os.SameFile(previous.directory, identity) || !r.sameStateDirectory(identity) {
+	if previous.directory != nil && !os.SameFile(previous.directory, identity) {
 		return fail("state_changed", "状態保存先の実体が変化しました。", stateName)
+	}
+	if err := r.verifyStateDirectory(identity); err != nil {
+		return err
 	}
 	// 初回保存の失敗時だけ、自分が作った同じ空ディレクトリを除去する。
 	defer func() {
-		if created && r.sameStateDirectory(identity) {
+		if created && r.verifyStateDirectory(identity) == nil {
 			r.fs.Remove(stateName)
 		}
 	}()
 	lock, err := dir.OpenFile("record.lock", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
-		return fail("save_failed", "別の記録処理が実行中か、状態保存先へ書き込めません。", stateName)
+		return stateFailure("save_failed", "create_lock", "保存用のロックを作成できません。", stateName, err)
 	}
 	lock.Close()
 	defer dir.Remove("record.lock")
 	name := RecordName(record.Task)
 	confirm := func(temporary string) error {
-		current, _, records, _, err := r.readState(dir, record.Task, true, len(previous.records) == 0, temporary, previous.verified, false)
-		if err != nil || !bytes.Equal(current, previous.data) || len(previous.records) == 0 && len(records) != 0 || !r.sameStateDirectory(identity) {
-			return fail("state_changed", "保存前に開始記録か状態保存先が変化しました。", stateName+"/"+name)
+		handle, err := dir.Open(".")
+		if err != nil {
+			return stateFailure("state_changed", "open_identity", "保存前に状態保存先を再確認できません。", stateName, err)
 		}
-		return nil
+		defer handle.Close()
+		current, _, records, _, err := r.readState(stateDirectory{dir, handle}, record.Task, true, len(previous.records) == 0, temporary, previous.verified, false)
+		if err != nil || !bytes.Equal(current, previous.data) || len(previous.records) == 0 && len(records) != 0 {
+			return stateChanged("state_changed", "保存前に開始記録か状態保存先が変化したか、読み取れなくなりました。", stateName+"/"+name, err)
+		}
+		return r.verifyStateDirectory(identity)
 	}
 	if err := confirm(""); err != nil {
 		return err
@@ -364,7 +377,7 @@ func (r *repository) save(record Record, previous stateSnapshot) error {
 	temp := ".baseline-" + token() + ".tmp"
 	file, err := dir.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
-		return fail("save_failed", "開始記録の一時ファイルを作成できません。", stateName)
+		return stateFailure("save_failed", "create_temp", "開始記録の一時ファイルを作成できません。", stateName, err)
 	}
 	defer dir.Remove(temp)
 	defer file.Close()
@@ -373,7 +386,7 @@ func (r *repository) save(record Record, previous stateSnapshot) error {
 		err = file.Sync()
 	}
 	if err != nil {
-		return fail("save_failed", "開始記録の書き込みに失敗しました。以前の記録を保持します。", stateName)
+		return stateFailure("save_failed", "write_record", "開始記録の書き込みに失敗しました。以前の記録を保持します。", stateName, err)
 	}
 	if err := confirm(temp); err != nil {
 		return err
@@ -381,27 +394,21 @@ func (r *repository) save(record Record, previous stateSnapshot) error {
 	if previous.data == nil {
 		// 新規記録は、最終確認の後に同名ファイルが作られても上書きしない。
 		if err := publishNewRecord(dir, file, temp, name); err != nil {
-			return fail("save_failed", "新しい開始記録を確定できません。既存の内容は変更しません。", stateName+"/"+name)
+			return stateFailure("save_failed", "publish_record", "新しい開始記録を確定できません。既存の内容は変更しません。", stateName+"/"+name, err)
 		}
 		if err := file.Close(); err != nil {
-			return fail("save_failed", "確定した開始記録を閉じられません。保存先を確認してください。", stateName+"/"+name)
+			return stateFailure("save_failed", "close_record", "確定した開始記録を閉じられません。保存先を確認してください。", stateName+"/"+name, err)
 		}
-		if !r.sameStateDirectory(identity) {
-			return fail("state_changed", "確定中に状態保存先の実体が変化しました。", stateName)
-		}
-		return nil
+		return r.verifyStateDirectory(identity)
 	}
 	// 既存ファイルを先に削除しない。置換に失敗しても以前の記録を保持する。
 	if err := dir.Rename(temp, name); err != nil {
-		return fail("save_failed", "開始記録の置換に失敗しました。以前の記録を保持します。", stateName)
+		return stateFailure("save_failed", "replace_record", "開始記録の置換に失敗しました。以前の記録を保持します。", stateName, err)
 	}
 	if err := file.Close(); err != nil {
-		return fail("save_failed", "確定した開始記録を閉じられません。保存先を確認してください。", stateName+"/"+name)
+		return stateFailure("save_failed", "close_record", "確定した開始記録を閉じられません。保存先を確認してください。", stateName+"/"+name, err)
 	}
-	if !r.sameStateDirectory(identity) {
-		return fail("state_changed", "確定中に状態保存先の実体が変化しました。", stateName)
-	}
-	return nil
+	return r.verifyStateDirectory(identity)
 }
 
 // Begin は現在の作業ディレクトリのGitルートに、本文を含まない開始記録を保存する。

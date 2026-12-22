@@ -2,6 +2,13 @@ package cli
 
 // 実行ファイルだけを渡された場合も、外部文書なしで対処を判断できるようにする。
 const trustRepositoryHelp = `
+開始記録の読み取り・保存に失敗した場合:
+  list と check に保存権限は不要。begin だけは .workscope への書き込みが必要。
+  JSON の issues[].operation（操作）、cause（原因区分）、os_error（取得できたOSエラー番号）を見る。
+  通常表示では --verbose で確認できる。state_unreadable は記録なしを意味しない。
+  access_denied は対象と操作の権限を確認し、同じ条件での再試行や自動昇格をしない。
+  sharing_violation は他の処理が終わるまで待つ。ロックを削除したり、記録を取り直したりしない。
+
 制限付き実行環境で信頼先を確認できない場合:
   trust_repository_unreadable は確認不能（unknown・終了コード2）。権限不足や原因未確認を成功扱いにしない。
   Gitがルートを取得できても、指定先・親・リンク先の実体を参照できるとは限らない。

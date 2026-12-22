@@ -60,6 +60,8 @@ Gitの管理領域は `rev-parse --show-toplevel` で作業ツリーと所有権
 
 既存の `.workscope` は、正常な自分の記録だけが入った通常のディレクトリであることを確認する。`begin` に限り、隠し項目を含めて空と読み取れた通常の保存先も追加指定なしで利用する。別のファイル、破損、別ルート、未知の形式、リンク・ジャンクションは再利用しない。`check` と `list` は空の保存先を変更せず停止する。
 
+Windowsでは、開いたGitルートから `.workscope`、そのハンドルから検証済みの記録名を一要素ずつ [NtCreateFile](https://learn.microsoft.com/en-us/windows/win32/api/winternl/nf-winternl-ntcreatefile) で開く。要求する[アクセス権](https://learn.microsoft.com/en-us/windows/win32/fileio/file-access-rights-constants)は一覧または内容の読み取り、通常属性の読み取り、同期に限る。`FILE_OPEN_REPARSE_POINT` でリンク先への移動を防ぎ、開いた実体の属性を調べて再解析ポイントを拒否する。保存先は同じハンドルで列挙し、読み取り前後にGitルート直下の実体と照合する。保存時の作成・置換は引き続き `os.Root` の境界内で行う。Windows以外では読み取りにも `os.Root` を使う。
+
 開始時に開いたディレクトリのハンドルを保存まで保持し、保存時の実体と照合する。未作成だった保存先が取得中に作られた場合は使用しない。保存時は専用の排他的なロックファイルを作り、保存先全体と選択した記録を再確認する。開始時に空だった保存先へ内容が追加された場合、既存記録が読み取り時から変わった場合は停止する。同じディレクトリへ一時ファイルを作成し、書き込み・同期後にも内容と実体を再確認する。一時ファイルのハンドルは確定まで保持し、途中で同名のリンクに差し替わっても参照先を移動しない。
 
 新規記録の確定は既存先を置換しない。Windowsでは開いた一時ファイルを [`ReOpenFile`](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-reopenfile) で名前変更用に開き、Go標準ライブラリのハンドル基準の名前変更と同じ [`NtSetInformationFile`](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/nf-ntifs-ntsetinformationfile) に、ディレクトリのハンドルと `ReplaceIfExists=false` の `FILE_RENAME_INFORMATION` を渡す。ハードリンクを必須にせず、パスの再解決と同名ファイルの上書きを避ける。取り直しは以前の記録を先に削除せず、一時ファイルから選択した記録だけを置換する。確定後にも保存先の実体を照合し、差し替えを成功扱いにしない。初回保存の後始末で除去する空ディレクトリは自分で作成した同じ実体だけとし、既存の空ディレクトリは削除しない。クラッシュでロックや一時ファイルが残った場合は、安全のため停止するので、利用者が内容と他の実行がないことを確認する。

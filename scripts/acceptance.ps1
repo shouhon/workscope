@@ -11,6 +11,19 @@ function Assert-Acceptance([bool] $Condition, [string] $Message) {
     if (-not $Condition) { throw $Message }
 }
 
+# 一時リポジトリの指定した一項目だけを制限する。子や既存の作業ツリーへ継承しない。
+function Invoke-WithDeniedAccess([string] $Path, [System.Security.AccessControl.FileSystemRights] $Rights, [scriptblock] $Action) {
+    $original = Get-Acl -LiteralPath $Path
+    $restricted = Get-Acl -LiteralPath $Path
+    $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+    $restricted.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new($sid, $Rights, 'Deny'))
+    try {
+        Set-Acl -LiteralPath $Path -AclObject $restricted
+        & $Action
+    }
+    finally { Set-Acl -LiteralPath $Path -AclObject $original }
+}
+
 function Assert-TrustRecoveryAdvice([string] $Text) {
     foreach ($needed in @('実行環境が承認', '読み取り専用 check', '編集前の begin', '停止', '既存の開始記録は取り直さず', '編集後に作った記録で過去の変更を検証済みにしない', 'workscope --help')) {
         Assert-Acceptance ($Text.Contains($needed)) "バイナリの診断に必要な案内がありません: $needed"
@@ -389,6 +402,44 @@ public static class WorkscopeTrustAcceptance {
         Assert-Acceptance ($recorded.Data.coverage.complete -and $recorded.Data.preexisting_changes.Count -eq 2) "$mode の開始前の変更または照合範囲が不正です。"
         $before = Get-ProtectedState $directory
         $unchanged = Invoke-JSON $subdirectory @('check') 0 'within_scope'
+        $recordPath = Join-Path $directory '.workscope/baseline.json'
+        Invoke-WithDeniedAccess $statePath 'CreateFiles' {
+            # 作成だけを拒否した状態で、読み取りと begin の保存を区別する。
+            $denied = Invoke-Summary $subdirectory @('begin', '--task', '書込不可', '--allow', 'Src') 2 'unknown'
+            $issue = $denied.Data.issues[0]
+            Assert-Acceptance ($issue.code -ceq 'save_failed' -and $issue.operation -ceq 'create_lock' -and
+                $issue.cause -ceq 'access_denied' -and $issue.os_error -eq 5) "$mode の書き込み拒否を区別できません。"
+            Invoke-WithDeniedAccess $statePath 'ReadExtendedAttributes' {
+                Invoke-WithDeniedAccess $recordPath 'ReadExtendedAttributes' {
+                    $listing = Invoke-Captured $executable $subdirectory @('list', '--json')
+                    $data = ConvertFrom-Json -InputObject $listing.Text -AsHashtable
+                    Assert-Acceptance ($listing.Code -eq 0 -and $data.status -ceq 'listed' -and $data.records.Count -eq 1 -and
+                        $data.records[0].baseline_id -ceq $recorded.Data.baseline_id) "$mode で拡張属性を要求せずに一覧を取得できません。"
+                    $checked = Invoke-Summary $subdirectory @('check', '--no-progress') 0 'within_scope'
+                    Assert-Acceptance ($checked.Data.baseline_id -ceq $recorded.Data.baseline_id) "$mode で別の記録を照合しました。"
+                }
+            }
+        }
+        Invoke-WithDeniedAccess $statePath 'ListDirectory' {
+            $listing = Invoke-Captured $executable $subdirectory @('list', '--json')
+            $data = ConvertFrom-Json -InputObject $listing.Text -AsHashtable
+            $issue = $data.issues[0]
+            Assert-Acceptance ($listing.Code -eq 2 -and $data.status -ceq 'unknown' -and $data.records.Count -eq 0 -and
+                $issue.code -ceq 'state_unreadable' -and $issue.operation -ceq 'open_state' -and
+                $issue.cause -ceq 'access_denied' -and $issue.os_error -eq 5 -and -not $issue.ContainsKey('details')) "$mode の列挙拒否の診断が不正です。"
+            $text = Invoke-Captured $executable $subdirectory @('list', '--verbose')
+            Assert-Acceptance ($text.Code -eq 2 -and $text.Error.Contains('open_state') -and $text.Error.Contains('アクセス拒否') -and
+                $text.Error.Contains('OSエラー番号: 5') -and -not $text.Error.Contains($directory)) "$mode の詳細表示が不正です。"
+        }
+        Invoke-WithDeniedAccess $recordPath 'ReadData' {
+            $denied = Invoke-JSON $subdirectory @('check', '--verbose') 2 'unknown'
+            $issue = $denied.Data.issues[0]
+            Assert-Acceptance (-not $denied.Data.coverage.complete -and $issue.operation -ceq 'open_record' -and
+                $issue.cause -ceq 'access_denied' -and $issue.os_error -eq 5 -and $issue.details.Contains('open_record') -and
+                -not $issue.details.Contains($directory)) "$mode の記録読取拒否の診断が不正です。"
+        }
+        Assert-Acceptance ($before -ceq (Get-ProtectedState $directory) -and
+            @(Get-ChildItem -LiteralPath $statePath -Force).Count -eq 1) "$mode の制限下の操作が状態を変更しました。"
         Assert-PowerShellExit $subdirectory @('check', '--json-summary', '--no-progress') 0 'within_scope'
         Assert-PowerShellExit $subdirectory @('check', '--task', 'PowerShell確認用の未記録名', '--json-summary', '--no-progress') 2 'unknown'
         Assert-PowerShellExit $subdirectory @('check', '--json', '--json-summary', '--no-progress') 64 'invalid_arguments'
@@ -414,7 +465,6 @@ public static class WorkscopeTrustAcceptance {
         Assert-Acceptance ($before -ceq (Get-ProtectedState $directory)) "$mode の表示・拒否したbeginが既存状態を変更しました。"
 
         # 記録の読取を許したまま置換を拒否し、保存失敗時の終了コードを直接確認する。
-        $recordPath = Join-Path $directory '.workscope/baseline.json'
         $recordHandle = [System.IO.File]::Open($recordPath, [System.IO.FileMode]::Open,
             [System.IO.FileAccess]::Read, [System.IO.FileShare]::Read)
         try {

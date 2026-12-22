@@ -189,19 +189,19 @@ func TestReadStateCacheDetectsTamperedSiblingRecord(t *testing.T) {
 	}
 	defer r.fs.Close()
 
-	data, verified, err := r.existingWithCache("task-00", nil)
-	if err != nil || data == nil || len(verified) != 6 {
-		t.Fatalf("初回読み込みに失敗: len=%d err=%v", len(verified), err)
+	state, err := r.existingWithCache("task-00", nil)
+	if err != nil || state.data == nil || len(state.verified) != 6 {
+		t.Fatalf("初回読み込みに失敗: len=%d err=%v", len(state.verified), err)
 	}
 	// 変更がなければキャッシュ経由で同じバイト列を確認できる。
-	confirmed, _, err := r.existingWithCache("task-00", verified)
-	if err != nil || string(confirmed) != string(data) {
+	confirmed, err := r.existingWithCache("task-00", state.verified)
+	if err != nil || string(confirmed.data) != string(state.data) {
 		t.Fatalf("無変更時の再確認に失敗: err=%v", err)
 	}
 	// 別タスクの記録が破損した場合はキャッシュに騙されず foreign_state を返す。
 	otherPath := filepath.Join(".workscope", RecordName("task-03"))
 	write(t, dir, otherPath, "{broken json")
-	if _, _, err := r.existingWithCache("task-00", verified); err == nil {
+	if _, err := r.existingWithCache("task-00", state.verified); err == nil {
 		t.Fatal("破損した別タスク記録を見落としました")
 	}
 }

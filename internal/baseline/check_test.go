@@ -173,6 +173,27 @@ func TestCheckUnknownAndOutOfScopeCoexist(t *testing.T) {
 	}
 }
 
+func TestCheckRejectsReplacedDirectoryWithIdenticalRecord(t *testing.T) {
+	t.Parallel()
+	dir := repo(t)
+	beginForCheck(t, dir, "tracked.txt")
+	data := taskData(t, dir, "")
+	replaced := false
+	result, code := Check(dir, "", func(p Progress) {
+		if p.Stage == "開始記録の再確認" && !replaced {
+			if err := os.Rename(filepath.Join(dir, stateName), filepath.Join(dir, "original")); err != nil {
+				t.Fatal(err)
+			}
+			write(t, dir, stateName+"/"+recordName, string(data))
+			replaced = true
+		}
+	})
+	if !replaced || code != 2 || result.Status != "unknown" || result.Coverage.Complete {
+		t.Fatalf("同じ内容の保存先への差し替えを検出できません: %d %+v", code, result)
+	}
+	requireFailure(t, result, code, "state_changed")
+}
+
 func TestCheckRejectsSameLengthBaselineReplacement(t *testing.T) {
 	t.Parallel()
 	dir := repo(t)
