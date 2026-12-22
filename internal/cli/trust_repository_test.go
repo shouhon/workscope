@@ -14,6 +14,7 @@ import (
 )
 
 func TestTrustRepositoryRejectsInvalidArgumentsWithoutWriting(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if output, err := exec.Command("git", "-C", dir, "init", "-q").CombinedOutput(); err != nil {
 		t.Fatalf("%v %s", err, output)
@@ -26,7 +27,6 @@ func TestTrustRepositoryRejectsInvalidArgumentsWithoutWriting(t *testing.T) {
 	if err := os.WriteFile(file, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	t.Chdir(dir)
 	for _, command := range []string{"begin", "check"} {
 		for _, flags := range [][]string{
 			{"--trust-repository"}, {"--trust-repository", "--json"},
@@ -44,7 +44,7 @@ func TestTrustRepositoryRejectsInvalidArgumentsWithoutWriting(t *testing.T) {
 				args = append(args, "--allow", "future")
 			}
 			var stdout, stderr bytes.Buffer
-			code := cli.Run(args, &stdout, &stderr)
+			code := cli.RunIn(dir, args, &stdout, &stderr)
 			var result baseline.Result
 			if err := json.Unmarshal(stdout.Bytes(), &result); err != nil || code != 64 || result.Status != "invalid_arguments" || result.Coverage.Complete || len(result.Issues) != 1 || stderr.Len() != 0 {
 				t.Fatalf("%v の拒否が不正: %d %s / %s / %v", args, code, &stdout, &stderr, err)
@@ -57,6 +57,7 @@ func TestTrustRepositoryRejectsInvalidArgumentsWithoutWriting(t *testing.T) {
 }
 
 func TestTrustRepositoryDiagnosticsAndOutputModesPreserveState(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if output, err := exec.Command("git", "-C", dir, "init", "-q").CombinedOutput(); err != nil {
 		t.Fatalf("%v %s", err, output)
@@ -76,7 +77,6 @@ func TestTrustRepositoryDiagnosticsAndOutputModesPreserveState(t *testing.T) {
 		}
 		protected[name] = data
 	}
-	t.Chdir(dir)
 	for _, tc := range []struct{ name, trust, code, message, stage string }{
 		{"形式不正", "relative", "invalid_trust_repository", "形式が不正", "引数の形式確認"},
 		{"不存在", filepath.Join(dir, "非公開の不存在パス"), "trust_repository_not_found", "参照先が存在しない", "指定先の実体解決"},
@@ -98,7 +98,7 @@ func TestTrustRepositoryDiagnosticsAndOutputModesPreserveState(t *testing.T) {
 							args = append(args, "--verbose")
 						}
 						var stdout, stderr bytes.Buffer
-						if code := cli.Run(args, &stdout, &stderr); code != 64 {
+						if code := cli.RunIn(dir, args, &stdout, &stderr); code != 64 {
 							t.Fatalf("拒否の終了コードが不正: %d %s / %s", code, &stdout, &stderr)
 						}
 						if mode != "" {

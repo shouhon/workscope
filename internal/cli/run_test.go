@@ -124,6 +124,7 @@ func TestBeginInvalidArgumentsJSON(t *testing.T) {
 }
 
 func TestBeginJSONAndReadOnlyCommands(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if output, err := exec.Command("git", "-C", dir, "init", "-q").CombinedOutput(); err != nil {
 		t.Fatalf("%v %s", err, output)
@@ -131,9 +132,8 @@ func TestBeginJSONAndReadOnlyCommands(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "日本語 空白.txt"), []byte("検証用の本文"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	t.Chdir(dir)
 	var stdout, stderr bytes.Buffer
-	if code := cli.Run([]string{"begin", "--allow", "日本語 空白.txt", "--json"}, &stdout, &stderr); code != 0 {
+	if code := cli.RunIn(dir, []string{"begin", "--allow", "日本語 空白.txt", "--json"}, &stdout, &stderr); code != 0 {
 		t.Fatalf("%d %s %s", code, &stdout, &stderr)
 	}
 	var result baseline.Result
@@ -155,7 +155,7 @@ func TestBeginJSONAndReadOnlyCommands(t *testing.T) {
 	for _, args := range [][]string{{"--help"}, {"--version"}, {"begin", "--help"}, {"check", "-h"}, {"check", "--json"}, {"begin", "--allow", "日本語 空白.txt", "--json"}} {
 		stdout.Reset()
 		stderr.Reset()
-		code := cli.Run(args, &stdout, &stderr)
+		code := cli.RunIn(dir, args, &stdout, &stderr)
 		if args[0] == "check" && args[1] == "--json" && (code != 0 || !strings.Contains(stdout.String(), `"status":"within_scope"`)) {
 			t.Fatalf("照合成功の契約が不正: %d %s", code, &stdout)
 		}
@@ -170,6 +170,7 @@ func TestBeginJSONAndReadOnlyCommands(t *testing.T) {
 }
 
 func TestEmptyStateCheckDiagnosticsPreserveDirectory(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	fixtureGit := func(args ...string) {
 		t.Helper()
@@ -196,7 +197,6 @@ func TestEmptyStateCheckDiagnosticsPreserveDirectory(t *testing.T) {
 		}
 		protected[name] = data
 	}
-	t.Chdir(dir)
 	for _, task := range []string{"", "repro"} {
 		for _, command := range []struct {
 			name string
@@ -221,7 +221,7 @@ func TestEmptyStateCheckDiagnosticsPreserveDirectory(t *testing.T) {
 						args = append(args, "--task", task)
 					}
 					var stdout, stderr bytes.Buffer
-					if code := cli.Run(args, &stdout, &stderr); code != 2 {
+					if code := cli.RunIn(dir, args, &stdout, &stderr); code != 2 {
 						t.Fatalf("空の保存先の拒否が不正: %d %s / %s", code, &stdout, &stderr)
 					}
 					message := stdout.String()
@@ -264,13 +264,13 @@ func TestEmptyStateCheckDiagnosticsPreserveDirectory(t *testing.T) {
 }
 
 func TestCheckJSONAndTextOutputContracts(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if output, err := exec.Command("git", "-C", dir, "init", "-q").CombinedOutput(); err != nil {
 		t.Fatalf("%v %s", err, output)
 	}
-	t.Chdir(dir)
 	var stdout, stderr bytes.Buffer
-	if code := cli.Run([]string{"begin", "--allow", "src", "--json"}, &stdout, &stderr); code != 0 {
+	if code := cli.RunIn(dir, []string{"begin", "--allow", "src", "--json"}, &stdout, &stderr); code != 0 {
 		t.Fatalf("開始記録失敗: %d %s %s", code, &stdout, &stderr)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "範囲外 空白.txt"), []byte("本文"), 0600); err != nil {
@@ -283,7 +283,7 @@ func TestCheckJSONAndTextOutputContracts(t *testing.T) {
 		if jsonOutput {
 			args = append(args, "--json")
 		}
-		if code := cli.Run(args, &stdout, &stderr); code != 1 || !validProgress(stderr.String()) {
+		if code := cli.RunIn(dir, args, &stdout, &stderr); code != 1 || !validProgress(stderr.String()) {
 			t.Fatalf("範囲外の出力失敗: %d %s / %s", code, &stdout, &stderr)
 		}
 		if jsonOutput {
@@ -308,13 +308,14 @@ func TestCheckJSONAndTextOutputContracts(t *testing.T) {
 	}
 	stdout.Reset()
 	stderr.Reset()
-	if code := cli.Run([]string{"check", "--json"}, failedWriter{}, &stderr); code != 2 {
+	if code := cli.RunIn(dir, []string{"check", "--json"}, failedWriter{}, &stderr); code != 2 {
 		t.Fatalf("照合のJSON出力失敗を成功扱いしました: %d", code)
 	}
 }
 
 func TestCheckJSONUnknownAndInvalidArguments(t *testing.T) {
-	t.Chdir(t.TempDir())
+	t.Parallel()
+	dir := t.TempDir()
 	for _, tc := range []struct {
 		args   []string
 		code   int
@@ -325,7 +326,7 @@ func TestCheckJSONUnknownAndInvalidArguments(t *testing.T) {
 		{[]string{"check", "--json", "--replace"}, 64, "invalid_arguments"},
 	} {
 		var stdout, stderr bytes.Buffer
-		code := cli.Run(tc.args, &stdout, &stderr)
+		code := cli.RunIn(dir, tc.args, &stdout, &stderr)
 		var result baseline.Result
 		if err := json.Unmarshal(stdout.Bytes(), &result); err != nil || code != tc.code || result.Status != tc.status || result.Command != "check" || result.Coverage.Complete || len(result.Issues) == 0 || !validCommandStderr(stderr.String(), tc.code) {
 			t.Fatalf("失敗時のJSON契約が不正: %v %d %s / %s / %v", tc.args, code, &stdout, &stderr, err)
@@ -395,9 +396,10 @@ func TestCheckArgumentGuidance(t *testing.T) {
 }
 
 func TestBeginOutsideGitReturnsUnknownJSON(t *testing.T) {
-	t.Chdir(t.TempDir())
+	t.Parallel()
+	dir := t.TempDir()
 	var stdout, stderr bytes.Buffer
-	if code := cli.Run([]string{"begin", "--allow", "new.txt", "--json"}, &stdout, &stderr); code != 2 {
+	if code := cli.RunIn(dir, []string{"begin", "--allow", "new.txt", "--json"}, &stdout, &stderr); code != 2 {
 		t.Fatalf("終了コード = %d", code)
 	}
 	var result baseline.Result
@@ -407,11 +409,11 @@ func TestBeginOutsideGitReturnsUnknownJSON(t *testing.T) {
 }
 
 func TestTaskArgumentsJSONAndText(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if output, err := exec.Command("git", "-C", dir, "init", "-q").CombinedOutput(); err != nil {
 		t.Fatalf("%v %s", err, output)
 	}
-	t.Chdir(dir)
 	const task = "日本語 作業"
 	var id string
 	for _, args := range [][]string{
@@ -419,7 +421,7 @@ func TestTaskArgumentsJSONAndText(t *testing.T) {
 		{"check", "--task=" + task, "--json"},
 	} {
 		var stdout, stderr bytes.Buffer
-		if code := cli.Run(args, &stdout, &stderr); code != 0 || !validProgress(stderr.String()) {
+		if code := cli.RunIn(dir, args, &stdout, &stderr); code != 0 || !validProgress(stderr.String()) {
 			t.Fatalf("タスクの実行失敗: %d %s / %s", code, &stdout, &stderr)
 		}
 		var result baseline.Result
@@ -441,7 +443,7 @@ func TestTaskArgumentsJSONAndText(t *testing.T) {
 		{"check", "--task", "表示用"},
 	} {
 		var stdout, stderr bytes.Buffer
-		if code := cli.Run(args, &stdout, &stderr); code != 0 || !validProgress(stderr.String()) || !strings.Contains(stdout.String(), `タスク: "表示用"`) {
+		if code := cli.RunIn(dir, args, &stdout, &stderr); code != 0 || !validProgress(stderr.String()) || !strings.Contains(stdout.String(), `タスク: "表示用"`) {
 			t.Fatalf("タスクの日本語表示が不正: %d %s / %s", code, &stdout, &stderr)
 		}
 		if args[0] == "begin" && !strings.Contains(stdout.String(), "/.workscope/"+baseline.RecordName("表示用")) {
@@ -451,8 +453,8 @@ func TestTaskArgumentsJSONAndText(t *testing.T) {
 }
 
 func TestInvalidTaskArgumentsNeverWriteState(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
-	t.Chdir(dir)
 	for _, command := range []string{"begin", "check"} {
 		for _, args := range [][]string{
 			{"--task"}, {"--task", "--json"}, {"--task="}, {"--task", ""},
@@ -465,7 +467,7 @@ func TestInvalidTaskArgumentsNeverWriteState(t *testing.T) {
 			}
 			full = append(full, "--json")
 			var stdout, stderr bytes.Buffer
-			code := cli.Run(full, &stdout, &stderr)
+			code := cli.RunIn(dir, full, &stdout, &stderr)
 			var result baseline.Result
 			if err := json.Unmarshal(stdout.Bytes(), &result); err != nil || code != 64 || result.Command != command || result.Status != "invalid_arguments" || result.Coverage.Complete || len(result.Issues) != 1 || stderr.Len() != 0 {
 				t.Fatalf("タスクの引数エラーが不正: %v %d %s / %s / %v", full, code, &stdout, &stderr, err)

@@ -16,6 +16,7 @@ import (
 )
 
 func TestWindowsCLIUnreadableAllowDiagnosticsAndModesPreserveState(t *testing.T) {
+	t.Parallel()
 	dir := summaryRepo(t)
 	if err := os.MkdirAll(filepath.Join(dir, "locked", "sub"), 0700); err != nil {
 		t.Fatal(err)
@@ -47,7 +48,6 @@ func TestWindowsCLIUnreadableAllowDiagnosticsAndModesPreserveState(t *testing.T)
 	}
 	defer syscall.CloseHandle(handle)
 
-	t.Chdir(dir)
 	for _, tc := range []struct {
 		name string
 		base []string
@@ -66,7 +66,7 @@ func TestWindowsCLIUnreadableAllowDiagnosticsAndModesPreserveState(t *testing.T)
 						args = append(args, "--verbose")
 					}
 					var stdout, stderr bytes.Buffer
-					code := cli.Run(args, &stdout, &stderr)
+					code := cli.RunIn(dir, args, &stdout, &stderr)
 					if code != 2 {
 						t.Fatalf("参照失敗が終了コード2ではありません: code=%d stdout=%s stderr=%s", code, &stdout, &stderr)
 					}
@@ -117,7 +117,7 @@ func TestWindowsCLIUnreadableAllowDiagnosticsAndModesPreserveState(t *testing.T)
 
 	// 形式不正は引き続き64・invalid_arguments・invalid_allowを維持する。
 	var stdout, stderr bytes.Buffer
-	if code := cli.Run([]string{"begin", "--allow", "../outside", "--json", "--no-progress"}, &stdout, &stderr); code != 64 || !strings.Contains(stdout.String(), `"code":"invalid_allow"`) || stderr.Len() != 0 {
+	if code := cli.RunIn(dir, []string{"begin", "--allow", "../outside", "--json", "--no-progress"}, &stdout, &stderr); code != 64 || !strings.Contains(stdout.String(), `"code":"invalid_allow"`) || stderr.Len() != 0 {
 		t.Fatalf("形式不正の診断が変わりました: code=%d stdout=%s stderr=%s", code, &stdout, &stderr)
 	}
 

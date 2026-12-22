@@ -18,6 +18,10 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	// 遅いGitを使う検査では、作業場所と環境変数をこの子プロセスだけに設定する。
+	if len(os.Args) > 1 && os.Args[1] == "--workscope-test-cli" {
+		os.Exit(cli.Run(os.Args[2:], os.Stdout, os.Stderr))
+	}
 	// テスト用Gitとして起動された場合だけ、指定した操作を失敗させる。
 	if target := os.Getenv("WORKSCOPE_TEST_GIT_OPERATION"); target != "" {
 		args := os.Args[1:]
@@ -336,24 +340,33 @@ func TestOwnershipDiagnosticExplainsDirectGitDifference(t *testing.T) {
 }
 
 func TestSlowGitReportsProgressSeparatelyFromJSON(t *testing.T) {
+	t.Parallel()
 	gitPath, helperDir := installTestGit(t)
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
 	dir := t.TempDir()
 	if output, err := exec.Command(gitPath, "-C", dir, "init", "-q").CombinedOutput(); err != nil {
 		t.Fatalf("一時リポジトリを作れません: %v %s", err, output)
 	}
-	t.Chdir(dir)
-	t.Setenv("PATH", helperDir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("WORKSCOPE_TEST_REAL_GIT", gitPath)
-	t.Setenv("WORKSCOPE_TEST_GIT_OPERATION", "rev-parse --show-toplevel")
-	t.Setenv("WORKSCOPE_TEST_GIT_DELAY", "1300ms")
 	for _, args := range [][]string{
 		{"begin", "--allow", "new.txt", "--json"}, {"check", "--json"},
 		{"begin", "--allow", "new.txt", "--task", "進捗なし", "--json-summary", "--no-progress"},
 		{"check", "--task", "進捗なし", "--json-summary", "--no-progress"},
 	} {
 		var stdout, stderr bytes.Buffer
-		if code := cli.Run(args, &stdout, &stderr); code != 0 {
-			t.Fatalf("%v の実行失敗: %d %s / %s", args, code, &stdout, &stderr)
+		cmd := exec.CommandContext(t.Context(), executable, append([]string{"--workscope-test-cli"}, args...)...)
+		cmd.Dir = dir
+		cmd.Env = append(cmd.Environ(),
+			"PATH="+helperDir+string(os.PathListSeparator)+os.Getenv("PATH"),
+			"WORKSCOPE_TEST_REAL_GIT="+gitPath,
+			"WORKSCOPE_TEST_GIT_OPERATION=rev-parse --show-toplevel",
+			"WORKSCOPE_TEST_GIT_DELAY=1300ms",
+		)
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		if err := cmd.Run(); err != nil {
+			t.Fatalf("%v の実行失敗: %v %s / %s", args, err, &stdout, &stderr)
 		}
 		var result baseline.Result
 		decoder := json.NewDecoder(&stdout)

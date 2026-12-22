@@ -130,11 +130,11 @@ type jsonSummary struct {
 	Issues         []baseline.Issue  `json:"issues"`
 }
 
-func runSummary(t *testing.T, args []string, wantCode int) jsonSummary {
+func runSummary(t *testing.T, dir string, args []string, wantCode int) jsonSummary {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
 	args = append(append([]string{}, args...), "--json-summary")
-	if code := cli.Run(args, &stdout, &stderr); code != wantCode || !validCommandStderr(stderr.String(), wantCode) {
+	if code := cli.RunIn(dir, args, &stdout, &stderr); code != wantCode || !validCommandStderr(stderr.String(), wantCode) {
 		t.Fatalf("%v: 終了コード=%d、期待値=%d、出力=%s / %s", args, code, wantCode, &stdout, &stderr)
 	}
 	var result jsonSummary
@@ -226,10 +226,10 @@ func requireUnknownSummaryCounts(t *testing.T, result jsonSummary) {
 }
 
 func TestJSONSummaryCountsAndRecordProtection(t *testing.T) {
+	t.Parallel()
 	for _, task := range []string{"", "日本語 作業"} {
 		t.Run(task, func(t *testing.T) {
 			dir := summaryRepo(t)
-			t.Chdir(dir)
 			summaryWrite(t, dir, "input.txt", "開始前の変更")
 			begin := []string{"begin", "--allow", "input.txt"}
 			check := []string{"check"}
@@ -237,12 +237,12 @@ func TestJSONSummaryCountsAndRecordProtection(t *testing.T) {
 				begin = append(begin, "--task", task)
 				check = append(check, "--task="+task)
 			}
-			recorded := runSummary(t, begin, 0)
+			recorded := runSummary(t, dir, begin, 0)
 			if recorded.Status != "recorded" || recorded.BaselineID == "" || recorded.Task != task || !recorded.Coverage.Complete {
 				t.Fatalf("記録成功の要約が不正: %+v", recorded)
 			}
 			requireSummaryCounts(t, recorded, 1, 0, 0, 0, 0)
-			unchanged := runSummary(t, check, 0)
+			unchanged := runSummary(t, dir, check, 0)
 			if unchanged.Status != "within_scope" || unchanged.BaselineID != recorded.BaselineID {
 				t.Fatalf("変更なしの照合が不正: %+v", unchanged)
 			}
@@ -258,13 +258,13 @@ func TestJSONSummaryCountsAndRecordProtection(t *testing.T) {
 				}
 				protected[name] = data
 			}
-			checked := runSummary(t, check, 1)
+			checked := runSummary(t, dir, check, 1)
 			if checked.Status != "out_of_scope" || checked.BaselineID != recorded.BaselineID || checked.Task != task || checked.Root != recorded.Root {
 				t.Fatalf("範囲外の要約が不正: %+v", checked)
 			}
 			requireSummaryCounts(t, checked, 1, 2, 1, 2, 0)
 			var stdout, stderr bytes.Buffer
-			if code := cli.Run(append(check, "--json"), &stdout, &stderr); code != 1 {
+			if code := cli.RunIn(dir, append(check, "--json"), &stdout, &stderr); code != 1 {
 				t.Fatalf("詳細JSONの照合失敗: %d %s", code, &stdout)
 			}
 			var detailed baseline.Result
@@ -274,12 +274,12 @@ func TestJSONSummaryCountsAndRecordProtection(t *testing.T) {
 			if len(detailed.ChangesSinceBegin) != 2 || len(detailed.IndexChanges) != 1 || len(detailed.OutOfScopeChanges) != 2 || !reflect.DeepEqual(checked.Coverage, detailed.Coverage) {
 				t.Fatalf("詳細と要約の照合範囲・件数が不一致: %+v", detailed)
 			}
-			rejected := runSummary(t, begin, 2)
+			rejected := runSummary(t, dir, begin, 2)
 			requireUnknownSummaryCounts(t, rejected)
 			if rejected.Issues[0].Code != "baseline_exists" || rejected.Counts["preexisting_changes"] != nil {
 				t.Fatalf("既存記録の拒否が不正: %+v", rejected)
 			}
-			if code := cli.Run(append(check, "--json-summary"), failedWriter{}, &stderr); code != 2 || !strings.Contains(stderr.String(), "書き込みに失敗") {
+			if code := cli.RunIn(dir, append(check, "--json-summary"), failedWriter{}, &stderr); code != 2 || !strings.Contains(stderr.String(), "書き込みに失敗") {
 				t.Fatalf("要約の出力失敗を成功扱いしました: %d %s", code, &stderr)
 			}
 			for name, before := range protected {
@@ -293,13 +293,13 @@ func TestJSONSummaryCountsAndRecordProtection(t *testing.T) {
 }
 
 func TestJSONSummaryHeadChangeKeepsObservedOutOfScopeCounts(t *testing.T) {
+	t.Parallel()
 	dir := summaryRepo(t)
-	t.Chdir(dir)
-	runSummary(t, []string{"begin", "--allow", "input.txt"}, 0)
+	runSummary(t, dir, []string{"begin", "--allow", "input.txt"}, 0)
 	summaryWrite(t, dir, "outside.txt", "開始後の変更")
 	summaryGit(t, dir, "add", "outside.txt")
 	summaryCommit(t, dir)
-	result := runSummary(t, []string{"check"}, 2)
+	result := runSummary(t, dir, []string{"check"}, 2)
 	requireUnknownSummaryCounts(t, result)
 	if count := result.Counts["preexisting_changes"]; count == nil || *count != 0 {
 		t.Fatal("読み取れた開始前の件数がありません")
@@ -310,15 +310,15 @@ func TestJSONSummaryHeadChangeKeepsObservedOutOfScopeCounts(t *testing.T) {
 }
 
 func TestJSONSummaryArgumentErrorsNeverWriteState(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
-	t.Chdir(dir)
 	for _, args := range [][]string{
 		{"begin"}, {"begin", "--allow"}, {"begin", "--allow", "input.txt", "--unknown"},
 		{"begin", "--allow", "input.txt", "--json"}, {"begin", "--task="},
 		{"check", "--allow", "input.txt"}, {"check", "--replace"}, {"check", "--task="},
 		{"check", "--json"}, {"check", "--task", "--json"},
 	} {
-		result := runSummary(t, args, 64)
+		result := runSummary(t, dir, args, 64)
 		requireUnknownSummaryCounts(t, result)
 		if result.Status != "invalid_arguments" || result.Counts["preexisting_changes"] != nil {
 			t.Fatalf("引数エラーの要約が不正: %+v", result)
@@ -330,7 +330,7 @@ func TestJSONSummaryArgumentErrorsNeverWriteState(t *testing.T) {
 			args = append(args, "--allow", "input.txt")
 		}
 		var stdout, stderr bytes.Buffer
-		if code := cli.Run(args, &stdout, &stderr); code != 64 || !json.Valid(stdout.Bytes()) || !strings.Contains(stdout.String(), "併用できません") {
+		if code := cli.RunIn(dir, args, &stdout, &stderr); code != 64 || !json.Valid(stdout.Bytes()) || !strings.Contains(stdout.String(), "併用できません") {
 			t.Fatalf("表示指定の逆順の併用を拒否しませんでした: %d %s", code, &stdout)
 		}
 	}
@@ -341,21 +341,21 @@ func TestJSONSummaryArgumentErrorsNeverWriteState(t *testing.T) {
 }
 
 func TestJSONSummaryMissingAndCorruptRecordsHaveUnknownCounts(t *testing.T) {
+	t.Parallel()
 	dir := summaryRepo(t)
-	t.Chdir(dir)
 	for _, args := range [][]string{{"check"}, {"check", "--task=未記録"}} {
-		result := runSummary(t, args, 2)
+		result := runSummary(t, dir, args, 2)
 		requireUnknownSummaryCounts(t, result)
 		if result.Counts["preexisting_changes"] != nil || result.BaselineID != "" || result.Issues[0].Code != "baseline_missing" {
 			t.Fatalf("未記録の件数を確定しました: %+v", result)
 		}
 	}
-	runSummary(t, []string{"begin", "--allow", "input.txt"}, 0)
+	runSummary(t, dir, []string{"begin", "--allow", "input.txt"}, 0)
 	name := filepath.Join(dir, ".workscope", "baseline.json")
 	if err := os.WriteFile(name, []byte("{"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	result := runSummary(t, []string{"check"}, 2)
+	result := runSummary(t, dir, []string{"check"}, 2)
 	requireUnknownSummaryCounts(t, result)
 	if result.Counts["preexisting_changes"] != nil || result.BaselineID != "" || result.Issues[0].Code != "foreign_state" {
 		t.Fatalf("破損記録の要約が不正: %+v", result)
@@ -366,7 +366,7 @@ func TestJSONSummaryMissingAndCorruptRecordsHaveUnknownCounts(t *testing.T) {
 }
 
 func TestJSONSummaryGitDiagnosticsRespectVerbose(t *testing.T) {
-	t.Chdir(t.TempDir())
+	dir := t.TempDir()
 	t.Setenv("PATH", t.TempDir())
 	for _, command := range []string{"begin", "check"} {
 		for _, verbose := range []bool{false, true} {
@@ -377,7 +377,7 @@ func TestJSONSummaryGitDiagnosticsRespectVerbose(t *testing.T) {
 			if verbose {
 				args = append(args, "--verbose")
 			}
-			result := runSummary(t, args, 2)
+			result := runSummary(t, dir, args, 2)
 			requireUnknownSummaryCounts(t, result)
 			if result.Issues[0].Code != "git_not_found" || (result.Issues[0].Details != "") != verbose || result.Counts["preexisting_changes"] != nil {
 				t.Fatalf("要約のGit診断が不正: %+v", result)

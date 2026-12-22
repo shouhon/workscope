@@ -14,6 +14,7 @@ import (
 )
 
 func TestScopeExtensionCLIOutputAndReadOnlyCheck(t *testing.T) {
+	t.Parallel()
 	for _, format := range []string{"text", "--json", "--json-summary"} {
 		t.Run(format, func(t *testing.T) {
 			dir := summaryRepo(t)
@@ -28,13 +29,12 @@ func TestScopeExtensionCLIOutputAndReadOnlyCheck(t *testing.T) {
 			summaryWrite(t, dir, "input.txt", "開始後の編集")
 			summaryWrite(t, dir, "second.txt", "許容前の編集")
 			summaryWrite(t, dir, "outside.txt", "許容しない編集")
-			t.Chdir(dir)
 			args := []string{"begin", "--extend", "--allow=second.txt", "--reason=利用者からの追加依頼", "--task", "日本語 作業", "--no-progress", "--trust-repository", dir}
 			if format != "text" {
 				args = append(args, format)
 			}
 			var stdout, stderr bytes.Buffer
-			if code := cli.Run(args, &stdout, &stderr); code != 0 || stderr.Len() != 0 {
+			if code := cli.RunIn(dir, args, &stdout, &stderr); code != 0 || stderr.Len() != 0 {
 				t.Fatalf("範囲追加失敗: %d %s / %s", code, &stdout, &stderr)
 			}
 			if format == "text" {
@@ -75,12 +75,12 @@ func TestScopeExtensionCLIOutputAndReadOnlyCheck(t *testing.T) {
 			}
 			stdout.Reset()
 			checkArgs := []string{"check", "--task", "日本語 作業", "--no-progress"}
-			if code := cli.Run(checkArgs, &stdout, &stderr); code != 1 || !strings.Contains(stdout.String(), "許容範囲の追加履歴: 1件") || !strings.Contains(stdout.String(), "範囲外の変更: 1件") {
+			if code := cli.RunIn(dir, checkArgs, &stdout, &stderr); code != 1 || !strings.Contains(stdout.String(), "許容範囲の追加履歴: 1件") || !strings.Contains(stdout.String(), "範囲外の変更: 1件") {
 				t.Fatalf("履歴付きの照合結果が不正: %d %s / %s", code, &stdout, &stderr)
 			}
 			for _, flag := range []string{"--json", "--json-summary"} {
 				stdout.Reset()
-				if code := cli.Run(append(checkArgs, flag), &stdout, &stderr); code != 1 || !strings.Contains(stdout.String(), `"scope_extensions"`) || !strings.Contains(stdout.String(), "利用者からの追加依頼") {
+				if code := cli.RunIn(dir, append(checkArgs, flag), &stdout, &stderr); code != 1 || !strings.Contains(stdout.String(), `"scope_extensions"`) || !strings.Contains(stdout.String(), "利用者からの追加依頼") {
 					t.Fatalf("%s の照合で履歴がありません: %d %s / %s", flag, code, &stdout, &stderr)
 				}
 			}
@@ -93,7 +93,8 @@ func TestScopeExtensionCLIOutputAndReadOnlyCheck(t *testing.T) {
 }
 
 func TestScopeExtensionCLIRejectsInvalidArguments(t *testing.T) {
-	t.Chdir(t.TempDir())
+	t.Parallel()
+	dir := t.TempDir()
 	for _, args := range [][]string{
 		{"begin", "--extend", "--allow", "file"},
 		{"begin", "--extend", "--reason", "追加"},
@@ -108,7 +109,7 @@ func TestScopeExtensionCLIRejectsInvalidArguments(t *testing.T) {
 		{"check", "--reason", "追加"},
 	} {
 		var stdout, stderr bytes.Buffer
-		if code := cli.Run(append(args, "--json", "--no-progress"), &stdout, &stderr); code != 64 || !strings.Contains(stdout.String(), `"status":"invalid_arguments"`) || stderr.Len() != 0 {
+		if code := cli.RunIn(dir, append(args, "--json", "--no-progress"), &stdout, &stderr); code != 64 || !strings.Contains(stdout.String(), `"status":"invalid_arguments"`) || stderr.Len() != 0 {
 			t.Fatalf("不正な指定を拒否していません: %v code=%d %s / %s", args, code, &stdout, &stderr)
 		}
 	}

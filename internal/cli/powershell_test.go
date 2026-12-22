@@ -27,8 +27,8 @@ func validCommandStderr(text string, code int) bool {
 }
 
 func TestUnknownExitAdviceIsVisibleInEveryOutputMode(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
-	t.Chdir(dir)
 	for _, command := range []string{"begin", "check", "list"} {
 		modes := []string{"", "--json"}
 		if command != "list" {
@@ -50,7 +50,7 @@ func TestUnknownExitAdviceIsVisibleInEveryOutputMode(t *testing.T) {
 					args = append(args, "--no-progress")
 				}
 				var stdout, stderr bytes.Buffer
-				if code := cli.Run(args, &stdout, &stderr); code != 2 || !strings.HasSuffix(stderr.String(), expectedUnknownExitDiagnostic) {
+				if code := cli.RunIn(dir, args, &stdout, &stderr); code != 2 || !strings.HasSuffix(stderr.String(), expectedUnknownExitDiagnostic) {
 					t.Fatalf("%v の終了コードと対処が表示されません: %d %s / %s", args, code, &stdout, &stderr)
 				}
 				if strings.Count(stderr.String(), "workscope自身の終了コード:") != 1 {

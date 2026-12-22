@@ -169,7 +169,12 @@ const checkHelp = `workscope check - 開始記録と現在の状態を照合す�
 ` + powershellExitHelp + trustRepositoryHelp
 
 // Run はCLIを実行し、プロセスに返す終了コードを返す。
-func Run(args []string, stdout, stderr io.Writer) (code int) {
+func Run(args []string, stdout, stderr io.Writer) int {
+	return run(os.Getwd, args, stdout, stderr)
+}
+
+// 作業場所は引数検査を通過した時点で取得する。ヘルプと版表示は取得不要。
+func run(getwd func() (string, error), args []string, stdout, stderr io.Writer) (code int) {
 	defer func() {
 		if code == 2 {
 			fmt.Fprint(stderr, unknownExitDiagnostic)
@@ -185,20 +190,20 @@ func Run(args []string, stdout, stderr io.Writer) (code int) {
 		}
 	}
 	if len(args) > 0 && args[0] == "begin" {
-		return runBegin(args[1:], stdout, stderr)
+		return runBegin(getwd, args[1:], stdout, stderr)
 	}
 	if len(args) > 0 && args[0] == "check" {
-		return runCheck(args[1:], stdout, stderr)
+		return runCheck(getwd, args[1:], stdout, stderr)
 	}
 	if len(args) > 0 && args[0] == "list" {
-		return runList(args[1:], stdout, stderr)
+		return runList(getwd, args[1:], stdout, stderr)
 	}
 
 	fmt.Fprintln(stderr, "引数が正しくないか、まだ対応していない機能です。workscope --help を確認してください。")
 	return 64
 }
 
-func runCheck(args []string, stdout, stderr io.Writer) int {
+func runCheck(getwd func() (string, error), args []string, stdout, stderr io.Writer) int {
 	result := baseline.NewResult()
 	result.Command = "check"
 	jsonOutput, jsonSummary := false, false
@@ -294,7 +299,7 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 		code = 64
 		result.Status = "invalid_arguments"
 		result.Issues = append(result.Issues, baseline.Issue{Code: "invalid_arguments", Message: argumentError})
-	} else if dir, err := os.Getwd(); err != nil {
+	} else if dir, err := getwd(); err != nil {
 		result.Issues = append(result.Issues, baseline.Issue{Code: "cwd_unavailable", Message: "現在の作業ディレクトリを確認できません。"})
 	} else {
 		result, code = withProgress(stderr, noProgress, func(observer baseline.Observer) (baseline.Result, int) {
@@ -385,7 +390,7 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 	return code
 }
 
-func runBegin(args []string, stdout, stderr io.Writer) int {
+func runBegin(getwd func() (string, error), args []string, stdout, stderr io.Writer) int {
 	jsonOutput, jsonSummary := false, false
 	for _, arg := range args {
 		if arg == "--json" {
@@ -498,7 +503,7 @@ func runBegin(args []string, stdout, stderr io.Writer) int {
 		result.Coverage.Complete = false
 		result.Issues = append(result.Issues, baseline.Issue{Code: "invalid_arguments", Message: argumentError})
 	} else {
-		dir, err := os.Getwd()
+		dir, err := getwd()
 		if err != nil {
 			code = 2
 			result.Coverage.Complete = false

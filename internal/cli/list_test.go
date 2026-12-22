@@ -14,17 +14,17 @@ import (
 )
 
 func TestListOutputAndArguments(t *testing.T) {
+	t.Parallel()
 	dir := summaryRepo(t)
-	t.Chdir(dir)
 	for _, task := range []string{"", "文書 修正"} {
 		args := []string{"begin", "--allow", "input.txt"}
 		if task != "" {
 			args = append(args, "--task", task)
 		}
-		runSummary(t, args, 0)
+		runSummary(t, dir, args, 0)
 	}
 	var stdout, stderr bytes.Buffer
-	if code := cli.Run([]string{"list", "--json"}, &stdout, &stderr); code != 0 || stderr.Len() != 0 {
+	if code := cli.RunIn(dir, []string{"list", "--json"}, &stdout, &stderr); code != 0 || stderr.Len() != 0 {
 		t.Fatalf("一覧の実行失敗: %d %s %s", code, &stdout, &stderr)
 	}
 	var result baseline.ListResult
@@ -36,18 +36,18 @@ func TestListOutputAndArguments(t *testing.T) {
 		t.Fatalf("一覧の出力契約が不正: %+v", result)
 	}
 	stdout.Reset()
-	if code := cli.Run([]string{"list"}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "既定（--task 省略）") || !strings.Contains(stdout.String(), "文書 修正") || !strings.Contains(stdout.String(), "一覧は照合結果ではありません") {
+	if code := cli.RunIn(dir, []string{"list"}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "既定（--task 省略）") || !strings.Contains(stdout.String(), "文書 修正") || !strings.Contains(stdout.String(), "一覧は照合結果ではありません") {
 		t.Fatalf("通常表示が不正: %d %s", code, &stdout)
 	}
 	for _, flags := range [][]string{{"--task", "名前"}, {"--replace"}, {"--allow", "src"}, {"--json-summary"}, {"--trust-repository="}, {"--trust-repository", dir, "--trust-repository", dir}, {"--trust-repository", "relative"}} {
 		stdout.Reset()
 		stderr.Reset()
 		args := append([]string{"list", "--json"}, flags...)
-		if code := cli.Run(args, &stdout, &stderr); code != 64 || !strings.Contains(stdout.String(), `"status":"invalid_arguments"`) || stderr.Len() != 0 {
+		if code := cli.RunIn(dir, args, &stdout, &stderr); code != 64 || !strings.Contains(stdout.String(), `"status":"invalid_arguments"`) || stderr.Len() != 0 {
 			t.Fatalf("引数誤りが不正: %v %d %s %s", args, code, &stdout, &stderr)
 		}
 	}
-	if code := cli.Run([]string{"list", "--json"}, failedWriter{}, &stderr); code != 2 {
+	if code := cli.RunIn(dir, []string{"list", "--json"}, failedWriter{}, &stderr); code != 2 {
 		t.Fatalf("一覧の出力失敗を成功扱いしました: %d", code)
 	}
 	if err := os.WriteFile(filepath.Join(dir, ".workscope", "baseline.json"), []byte("{"), 0600); err != nil {
@@ -55,7 +55,7 @@ func TestListOutputAndArguments(t *testing.T) {
 	}
 	stdout.Reset()
 	stderr.Reset()
-	if code := cli.Run([]string{"list", "--json"}, &stdout, &stderr); code != 2 || !strings.Contains(stdout.String(), `"status":"unknown"`) || !strings.Contains(stdout.String(), `"code":"foreign_state"`) {
+	if code := cli.RunIn(dir, []string{"list", "--json"}, &stdout, &stderr); code != 2 || !strings.Contains(stdout.String(), `"status":"unknown"`) || !strings.Contains(stdout.String(), `"code":"foreign_state"`) {
 		t.Fatalf("破損を正常な空一覧にしました: %d %s %s", code, &stdout, &stderr)
 	}
 }

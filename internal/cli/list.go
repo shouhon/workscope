@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 
 	"workscope/internal/baseline"
@@ -33,7 +32,7 @@ HEADが変わった記録も一覧する。現在の変更が範囲内かどう�
 終了コード: 0=一覧取得成功、2=一覧取得不能、64=引数の誤り。
 ` + powershellExitHelp + trustRepositoryHelp
 
-func runList(args []string, stdout, stderr io.Writer) int {
+func runList(getwd func() (string, error), args []string, stdout, stderr io.Writer) int {
 	result := baseline.ListResult{SchemaVersion: baseline.SchemaVersion, Tool: "workscope", Command: "list", Status: "unknown", Records: []baseline.RecordSummary{}, Issues: []baseline.Issue{}}
 	jsonOutput, verbose, trustSet := false, false, false
 	trust, argumentError := "", ""
@@ -79,7 +78,7 @@ func runList(args []string, stdout, stderr io.Writer) int {
 	if argumentError != "" {
 		result.Status, code = "invalid_arguments", 64
 		result.Issues = append(result.Issues, baseline.Issue{Code: "invalid_arguments", Message: argumentError})
-	} else if dir, err := os.Getwd(); err != nil {
+	} else if dir, err := getwd(); err != nil {
 		result.Issues = append(result.Issues, baseline.Issue{Code: "cwd_unavailable", Message: "現在の作業ディレクトリを確認できません。"})
 	} else {
 		result, code = baseline.List(dir, baseline.Options{TrustRepository: trust})

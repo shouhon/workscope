@@ -15,6 +15,7 @@ import (
 )
 
 func TestIncludeIgnoredCLIFormatsAndScope(t *testing.T) {
+	t.Parallel()
 	for _, format := range []string{"text", "--json", "--json-summary"} {
 		t.Run(format, func(t *testing.T) {
 			dir := summaryRepo(t)
@@ -30,8 +31,8 @@ func TestIncludeIgnoredCLIFormatsAndScope(t *testing.T) {
 			summaryWrite(t, dir, ".gitignore", "/logs/\n")
 			summaryWrite(t, dir, "logs/first", "許容範囲内の変更")
 			summaryGit(t, dir, "add", ".gitignore")
-			t.Chdir(filepath.Join(dir, "logs"))
-			ordinary := runSummary(t, []string{"check", "--task", "除外設定", "--no-progress"}, 2)
+			cwd := filepath.Join(dir, "logs")
+			ordinary := runSummary(t, cwd, []string{"check", "--task", "除外設定", "--no-progress"}, 2)
 			if len(ordinary.Issues) != 2 || !strings.Contains(ordinary.Issues[0].Message, "check --include-ignored") || !strings.Contains(ordinary.Issues[0].Message, "workscope check --help") {
 				t.Fatalf("既定の診断から復旧手順へ到達できません: %+v", ordinary)
 			}
@@ -53,7 +54,7 @@ func TestIncludeIgnoredCLIFormatsAndScope(t *testing.T) {
 					args = append(args, format)
 				}
 				var stdout, stderr bytes.Buffer
-				if code := cli.Run(args, &stdout, &stderr); code != wantCode || stderr.Len() != 0 {
+				if code := cli.RunIn(cwd, args, &stdout, &stderr); code != wantCode || stderr.Len() != 0 {
 					t.Fatalf("明示指定の終了コードまたは診断が不正: %d %s / %s", code, &stdout, &stderr)
 				}
 				if format == "text" {

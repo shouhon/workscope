@@ -13,16 +13,16 @@ import (
 )
 
 func TestBeginExistingRecordGuidance(t *testing.T) {
+	t.Parallel()
 	for _, task := range []string{"", "日本語 作業"} {
 		t.Run(task, func(t *testing.T) {
 			dir := summaryRepo(t)
-			t.Chdir(dir)
 			args := []string{"begin", "--allow", "input.txt", "--no-progress"}
 			if task != "" {
 				args = append(args, "--task", task)
 			}
 			var stdout, stderr bytes.Buffer
-			if code := cli.Run(args, &stdout, &stderr); code != 0 {
+			if code := cli.RunIn(dir, args, &stdout, &stderr); code != 0 {
 				t.Fatalf("開始記録の準備に失敗: %d %s / %s", code, &stdout, &stderr)
 			}
 			recordPath := ".workscope/" + baseline.RecordName(task)
@@ -39,7 +39,7 @@ func TestBeginExistingRecordGuidance(t *testing.T) {
 						command = append(args, format)
 					}
 					var stdout, stderr bytes.Buffer
-					if code := cli.Run(command, &stdout, &stderr); code != 2 {
+					if code := cli.RunIn(dir, command, &stdout, &stderr); code != 2 {
 						t.Fatalf("既存記録との衝突時の出力が不正: %d %s / %s", code, &stdout, &stderr)
 					}
 					message := stderr.String()

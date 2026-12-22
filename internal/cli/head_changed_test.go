@@ -15,6 +15,7 @@ import (
 )
 
 func TestCLIHeadChangedVerboseDetailsAndDefaultOutputPreserved(t *testing.T) {
+	t.Parallel()
 	const (
 		secretBranch  = "secret-cli-branch-24"
 		secretMessage = "secret-cli-commit-24"
@@ -48,9 +49,8 @@ func TestCLIHeadChangedVerboseDetailsAndDefaultOutputPreserved(t *testing.T) {
 	runGit("-c", "user.name=workscope-test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "initial")
 	headBefore := runGit("rev-parse", "--verify", "HEAD")
 
-	t.Chdir(dir)
 	var stdout, stderr bytes.Buffer
-	if code := cli.Run([]string{"begin", "--task", "resume", "--allow", "one.txt", "--json-summary", "--no-progress"}, &stdout, &stderr); code != 0 || stderr.Len() != 0 {
+	if code := cli.RunIn(dir, []string{"begin", "--task", "resume", "--allow", "one.txt", "--json-summary", "--no-progress"}, &stdout, &stderr); code != 0 || stderr.Len() != 0 {
 		t.Fatalf("begin 失敗: %d %s / %s", code, &stdout, &stderr)
 	}
 
@@ -96,7 +96,7 @@ func TestCLIHeadChangedVerboseDetailsAndDefaultOutputPreserved(t *testing.T) {
 						args = append(args, "--verbose")
 					}
 					var out, errOut bytes.Buffer
-					code := cli.Run(args, &out, &errOut)
+					code := cli.RunIn(dir, args, &out, &errOut)
 					if code != 2 {
 						t.Fatalf("終了コード = %d、期待値 = 2: %s / %s", code, &out, &errOut)
 					}
@@ -184,6 +184,7 @@ func TestCLIHeadChangedVerboseDetailsAndDefaultOutputPreserved(t *testing.T) {
 }
 
 func TestCLIHeadChangedFromUnbornRepo(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	runGit := func(args ...string) string {
 		t.Helper()
@@ -199,9 +200,8 @@ func TestCLIHeadChangedFromUnbornRepo(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "one.txt"), []byte("initial\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	t.Chdir(dir)
 	var stdout, stderr bytes.Buffer
-	if code := cli.Run([]string{"begin", "--allow", "one.txt", "--no-progress"}, &stdout, &stderr); code != 0 {
+	if code := cli.RunIn(dir, []string{"begin", "--allow", "one.txt", "--no-progress"}, &stdout, &stderr); code != 0 {
 		t.Fatalf("初回コミット前の begin 失敗: %d %s / %s", code, &stdout, &stderr)
 	}
 	runGit("add", "one.txt")
@@ -210,7 +210,7 @@ func TestCLIHeadChangedFromUnbornRepo(t *testing.T) {
 
 	stdout.Reset()
 	stderr.Reset()
-	code := cli.Run([]string{"check", "--json-summary", "--verbose", "--no-progress"}, &stdout, &stderr)
+	code := cli.RunIn(dir, []string{"check", "--json-summary", "--verbose", "--no-progress"}, &stdout, &stderr)
 	if code != 2 || !validCommandStderr(stderr.String(), 2) {
 		t.Fatalf("終了コードまたは標準エラーが不正: %d %s / %s", code, &stdout, &stderr)
 	}

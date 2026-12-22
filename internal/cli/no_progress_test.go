@@ -12,16 +12,16 @@ import (
 )
 
 func TestNoProgressPreservesResultsDiagnosticsAndRecords(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"text", "--json", "--json-summary"} {
 		t.Run(mode, func(t *testing.T) {
 			dir := summaryRepo(t)
-			t.Chdir(dir)
 			begin := []string{"begin", "--task", "表示確認", "--allow", "future", "--no-progress"}
 			if mode != "text" {
 				begin = append(begin, mode)
 			}
 			var stdout, stderr bytes.Buffer
-			if code := cli.Run(begin, &stdout, &stderr); code != 0 || stderr.Len() != 0 {
+			if code := cli.RunIn(dir, begin, &stdout, &stderr); code != 0 || stderr.Len() != 0 {
 				t.Fatalf("進捗抑制で記録に失敗しました: %d %s %s", code, &stdout, &stderr)
 			}
 			protected := map[string][]byte{}
@@ -49,8 +49,8 @@ func TestNoProgressPreservesResultsDiagnosticsAndRecords(t *testing.T) {
 					args = append(args, mode)
 				}
 				var normalOut, normalErr, quietOut, quietErr bytes.Buffer
-				normalCode := cli.Run(args, &normalOut, &normalErr)
-				quietCode := cli.Run(append(args, "--no-progress"), &quietOut, &quietErr)
+				normalCode := cli.RunIn(dir, args, &normalOut, &normalErr)
+				quietCode := cli.RunIn(dir, append(args, "--no-progress"), &quietOut, &quietErr)
 				if normalCode != state.code || quietCode != state.code || normalOut.String() != quietOut.String() || strings.Contains(quietErr.String(), "進捗:") {
 					t.Fatalf("%s %sで判定または出力が変化: %d %d %s / %s / %s", mode, state.name, normalCode, quietCode, &normalOut, &quietOut, &quietErr)
 				}
@@ -61,7 +61,7 @@ func TestNoProgressPreservesResultsDiagnosticsAndRecords(t *testing.T) {
 			// beginの失敗診断も残し、既存の開始記録を取り直さない。
 			stdout.Reset()
 			stderr.Reset()
-			if code := cli.Run(begin, &stdout, &stderr); code != 2 || !strings.Contains(stdout.String()+stderr.String(), "開始記録が既にあります") || strings.Contains(stderr.String(), "進捗:") {
+			if code := cli.RunIn(dir, begin, &stdout, &stderr); code != 2 || !strings.Contains(stdout.String()+stderr.String(), "開始記録が既にあります") || strings.Contains(stderr.String(), "進捗:") {
 				t.Fatalf("記録拒否時の診断が不正: %d %s %s", code, &stdout, &stderr)
 			}
 			for name, before := range protected {

@@ -14,6 +14,7 @@ import (
 )
 
 func TestBeginEmptyStateOutputContracts(t *testing.T) {
+	t.Parallel()
 	for _, task := range []string{"", "日本語 作業"} {
 		for _, format := range []string{"text", "--json", "--json-summary"} {
 			t.Run(task+"/"+format, func(t *testing.T) {
@@ -21,7 +22,6 @@ func TestBeginEmptyStateOutputContracts(t *testing.T) {
 				if err := os.Mkdir(filepath.Join(dir, ".workscope"), 0700); err != nil {
 					t.Fatal(err)
 				}
-				t.Chdir(dir)
 				args := []string{"begin", "--allow", "input.txt", "--no-progress"}
 				if task != "" {
 					args = append(args, "--task", task)
@@ -30,7 +30,7 @@ func TestBeginEmptyStateOutputContracts(t *testing.T) {
 					args = append(args, format)
 				}
 				var stdout, stderr bytes.Buffer
-				if code := cli.Run(args, &stdout, &stderr); code != 0 || stderr.Len() != 0 {
+				if code := cli.RunIn(dir, args, &stdout, &stderr); code != 0 || stderr.Len() != 0 {
 					t.Fatalf("空の保存先で開始できません: %d %s / %s", code, &stdout, &stderr)
 				}
 				if format == "text" {
@@ -54,7 +54,7 @@ func TestBeginEmptyStateOutputContracts(t *testing.T) {
 				if task != "" {
 					checkArgs = append(checkArgs, "--task", task)
 				}
-				checked := runSummary(t, checkArgs, 0)
+				checked := runSummary(t, dir, checkArgs, 0)
 				if checked.Status != "within_scope" {
 					t.Fatalf("保存した記録を照合できません: %+v", checked)
 				}

@@ -35,16 +35,8 @@ func initCLIRepo(t *testing.T) string {
 
 func runCLIIn(t *testing.T, dir string, args ...string) (int, string, string) {
 	t.Helper()
-	wd, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chdir(dir); err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = os.Chdir(wd) }()
 	var stdout, stderr bytes.Buffer
-	code := cli.Run(args, &stdout, &stderr)
+	code := cli.RunIn(dir, args, &stdout, &stderr)
 	return code, stdout.String(), stderr.String()
 }
 
@@ -62,6 +54,7 @@ func TestHelpMentionsBracketPathsAndWildcardRestrictions(t *testing.T) {
 }
 
 func TestCLIBracketPathsInBeginExtendAndIncludeIgnored(t *testing.T) {
+	t.Parallel()
 	dir := initCLIRepo(t)
 	if err := os.MkdirAll(filepath.Join(dir, "app", "[id]"), 0700); err != nil {
 		t.Fatal(err)
@@ -112,6 +105,7 @@ func TestCLIBracketPathsInBeginExtendAndIncludeIgnored(t *testing.T) {
 }
 
 func TestCLIWindowsCaseOnlyRenameDetected(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "windows" {
 		t.Skip("Windows固有の大小文字改名テスト")
 	}
