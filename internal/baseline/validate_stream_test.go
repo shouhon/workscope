@@ -50,9 +50,12 @@ func TestValidateRecordStreamParityAndRejection(t *testing.T) {
 	}
 
 	name := RecordName(validRec.Task)
-	summary, ok := r.validateRecordStream(raw, name)
+	summary, head, ok := r.validateRecordStream(raw, name)
 	if !ok {
 		t.Fatal("正常な記録を validateRecordStream が受理しませんでした")
+	}
+	if head != validRec.Head {
+		t.Fatalf("head 不一致: got=%q want=%q", head, validRec.Head)
 	}
 	wantSummary := RecordSummary{
 		Task:       validRec.Task,
@@ -87,7 +90,7 @@ func TestValidateRecordStreamParityAndRejection(t *testing.T) {
 		{"不正hex", []byte(strings.Replace(string(raw), hash, strings.Repeat("Z", 64), 1)), name},
 	}
 	for _, tc := range badCases {
-		if _, ok := r.validateRecordStream(tc.data, tc.file); ok {
+		if _, _, ok := r.validateRecordStream(tc.data, tc.file); ok {
 			t.Errorf("不正ケース %q を受理しました", tc.name)
 		}
 	}

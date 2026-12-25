@@ -19,9 +19,9 @@ const help = `workscope - 作業開始後の変更が許容範囲内か照合す
   workscope --version      版番号を表示する
   workscope begin --help / -h    開始記録の使い方を表示する
   workscope check --help / -h    照合の使い方を表示する
-  workscope list [--json] [--trust-repository <Gitルートの絶対パス>] [--verbose]
-  workscope begin --allow <対象> [--allow <対象> ...] [--task <名前>] [--json | --json-summary]
-  workscope begin --replace --allow <対象> [--allow <対象> ...] [--task <名前>] [--json | --json-summary]
+  workscope list [--current-head] [--limit <件数>] [--json] [--trust-repository <Gitルートの絶対パス>] [--verbose]
+  workscope begin [--allow <対象> ...] [--allow-from <既存タスク名> | --allow-from-default] [--task <名前>] [--json | --json-summary]
+  workscope begin --replace [--allow <対象> ...] [--allow-from <既存タスク名> | --allow-from-default] [--task <名前>] [--json | --json-summary]
   workscope begin --extend --allow <追加対象> --reason <理由> [--task <名前>] [--json | --json-summary]
   workscope check [--json | --json-summary] [--task <名前>] [--include-ignored <ファイル> ...]
   begin / check の共通指定: [--trust-repository <Gitルートの絶対パス>] [--verbose] [--no-progress]
@@ -51,7 +51,7 @@ check は開始前の変更と開始後の内容・種類・インデックス�
 check は開始記録を更新しない。ディレクトリと未作成の許容パスは配下を含む。
 check --include-ignored <ファイル> は、開始後に無視対象となった記録済みファイルを明示して再照合する。
 複数件は繰り返し指定し、ディレクトリ全体や未記録の無視対象は探索しない。詳しくは check --help。
-list は保存済みの開始記録を一覧する。現在の変更の照合は check で行う。
+list は保存済みの開始記録を一覧する。--current-head で現在HEADに一致する記録へ絞り、--limit で件数を制限できる。現在の変更の照合は check で行う。
 終了コード: 0=記録成功・範囲外の変更なし、1=範囲外の変更あり、2=判定不能、64=引数の誤り。
 begin は記録成功で0、記録不能で2、引数の誤りで64を返す。1はcheckの範囲外検出だけに使う。
 Gitの失敗やHEAD変更・参照失敗時は原因と次の対処を表示する。--verbose で詳細を表示する。
@@ -69,7 +69,7 @@ Gitの失敗やHEAD変更・参照失敗時は原因と次の対処を表示す�
 const beginHelp = `workscope begin - 作業開始時の状態と許容範囲を記録する
 
 使い方:
-  workscope begin --allow <対象> [--allow <対象> ...] [--task <名前>] [--replace] [--json | --json-summary]
+  workscope begin [--allow <対象> ...] [--allow-from <既存タスク名> | --allow-from-default] [--task <名前>] [--replace] [--json | --json-summary]
                   [--trust-repository <Gitルートの絶対パス>] [--verbose] [--no-progress]
   workscope begin --extend --allow <追加対象> --reason <理由> [--task <名前>] [--json | --json-summary]
   workscope begin --help / -h
@@ -77,6 +77,11 @@ const beginHelp = `workscope begin - 作業開始時の状態と許容範囲を�
 引数:
   --allow <対象>  必須。Gitルートからの相対パス。複数指定できる。
                    ファイル・ディレクトリ・これから作るパスを指定する。
+                   --allow-from または --allow-from-default を指定する場合は省略できる。
+  --allow-from <既存タスク名>  任意。指定した既存タスクの開始記録から許容パス一覧だけを引き継ぐ。
+                   --allow と併用して対象を追加できる。--allow-from-default・--extend とは併用不可。
+  --allow-from-default  任意。既定の開始記録（--task 省略）から許容パス一覧だけを引き継ぐ。
+                   --allow と併用して対象を追加できる。--allow-from・--extend とは併用不可。
   --task <名前>   任意。タスク別の開始記録を使う。checkでも同じ名前を指定する。
   --replace       選んだ開始記録を明示的に取り直す。他の記録は変更しない。
   --extend        開始状態を保ち、選んだ記録の許容パスだけを追加する。--replace と併用不可。
@@ -91,12 +96,17 @@ const beginHelp = `workscope begin - 作業開始時の状態と許容範囲を�
 使用例:
   workscope begin --allow src --allow AGENTS.md
   workscope begin --task '文書修正' --allow docs --json
+  workscope begin --task '文書修正2' --allow-from '文書修正' --allow README.md
+  workscope begin --task '後続作業' --allow-from-default --json-summary
   workscope begin --task '機能追加' --allow src --json-summary
   workscope begin --task '文書修正' --replace --allow docs
   workscope begin --task '文書修正' --extend --allow README.md --reason '追加依頼で説明を更新'
   workscope begin --allow src --trust-repository 'D:\作業\対象プロジェクト'
 
 既存記録の開始状態は --replace なしでは取り直さない。
+--allow-from / --allow-from-default は参照元の許容パス定義だけを引き継ぎ、開始時点・HEAD・
+ファイルハッシュ・インデックス・--extend の履歴は流用せず、現在の作業ツリーとHEADで新規記録を作る。
+参照元記録が存在しない・破損・読取不能の場合は終了コード2で停止し、別記録や空範囲へはフォールバックしない。
 --extend は記録ID・開始日時・HEAD・ファイル・インデックス・開始前の変更を保持する。
 追加履歴は check と両JSONでも確認できる。追加前の編集は開始前の変更へ移さない。
 追加時点ですでに変更のあるパスも履歴に残す。追加前にその範囲の変更が許されていた証拠にはならない。
@@ -401,6 +411,7 @@ func runBegin(getwd func() (string, error), args []string, stdout, stderr io.Wri
 		}
 	}
 	allow := []string{}
+	allowFrom, allowFromSet, allowFromDefault := "", false, false
 	replace := false
 	extend, reason, reasonSet := false, "", false
 	task, taskSet := "", false
@@ -438,6 +449,27 @@ func runBegin(getwd func() (string, error), args []string, stdout, stderr io.Wri
 			replace = true
 		case arg == "--extend":
 			extend = true
+		case arg == "--allow-from-default":
+			allowFromDefault = true
+		case arg == "--allow-from", strings.HasPrefix(arg, "--allow-from="):
+			if allowFromSet {
+				argumentError = "--allow-from は1つだけ指定してください。"
+				break
+			}
+			allowFromSet = true
+			if arg == "--allow-from" {
+				if i+1 == len(args) || strings.HasPrefix(args[i+1], "--") {
+					argumentError = "--allow-from のタスク名がありません。"
+					break
+				}
+				i++
+				allowFrom = args[i]
+			} else {
+				allowFrom = strings.TrimPrefix(arg, "--allow-from=")
+			}
+			if allowFrom == "" {
+				argumentError = "--allow-from のタスク名がありません。"
+			}
 		case arg == "--reason", strings.HasPrefix(arg, "--reason="):
 			if reasonSet {
 				argumentError = "--reason は1つだけ指定してください。"
@@ -492,8 +524,14 @@ func runBegin(getwd func() (string, error), args []string, stdout, stderr io.Wri
 	if argumentError == "" && jsonOutput && jsonSummary {
 		argumentError = "--json と --json-summary は併用できません。"
 	}
+	if argumentError == "" && allowFromSet && allowFromDefault {
+		argumentError = "--allow-from と --allow-from-default は併用できません。"
+	}
 	if argumentError == "" && (extend && replace || reasonSet && !extend) {
 		argumentError = "--extend と --replace は併用できません。--reason は --extend のときだけ指定してください。"
+	}
+	if argumentError == "" && extend && (allowFromSet || allowFromDefault) {
+		argumentError = "--extend と --allow-from / --allow-from-default は併用できません。"
 	}
 	result := baseline.NewResult()
 	result.Task = task
@@ -510,7 +548,13 @@ func runBegin(getwd func() (string, error), args []string, stdout, stderr io.Wri
 			result.Issues = append(result.Issues, baseline.Issue{Code: "cwd_unavailable", Message: "現在の作業ディレクトリを確認できません。"})
 		} else {
 			result, code = withProgress(stderr, noProgress, func(observer baseline.Observer) (baseline.Result, int) {
-				return baseline.BeginWithOptions(dir, allow, replace, task, baseline.Options{TrustRepository: trust, Extend: extend, Reason: reason}, observer)
+				return baseline.BeginWithOptions(dir, allow, replace, task, baseline.Options{
+					TrustRepository:  trust,
+					Extend:           extend,
+					Reason:           reason,
+					AllowFrom:        allowFrom,
+					AllowFromDefault: allowFromDefault,
+				}, observer)
 			})
 		}
 	}

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 )
 
 func TestListRecordsWithoutCheckingCurrentHead(t *testing.T) {
@@ -140,5 +141,113 @@ func TestListDistinguishesMissingStateFromInvalidRecords(t *testing.T) {
 				t.Fatalf("不正な状態を空の正常一覧にしました: %d %+v", code, result)
 			}
 		})
+	}
+}
+
+func TestListCurrentHeadAndLimit(t *testing.T) {
+	t.Parallel()
+	for _, worktree := range []bool{false, true} {
+		t.Run(map[bool]string{false: "通常", true: "worktree"}[worktree], func(t *testing.T) {
+			dir := repo(t)
+			if worktree {
+				other := filepath.Join(t.TempDir(), "追加 作業ツリー")
+				testGit(t, dir, "worktree", "add", "--detach", "-q", other)
+				dir = other
+			}
+			// 旧HEADに既定記録と名前付きタスクを作成する。
+			for _, task := range []string{"", "旧タスクA"} {
+				if result, code := Begin(dir, []string{"tracked.txt"}, false, task); code != 0 {
+					t.Fatalf("旧HEAD記録失敗: %d %+v", code, result)
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+			// HEAD を進める。
+			write(t, dir, "tracked.txt", "新HEADの本文")
+			testGit(t, dir, "add", "tracked.txt")
+			commit(t, dir)
+
+			// 現在HEADに一致する記録がまだ0件のとき。
+			zero, code := List(dir, Options{CurrentHeadOnly: true})
+			if code != 0 || zero.Status != "listed" || len(zero.Records) != 0 || zero.TotalCount != nil || zero.HasMore != nil {
+				t.Fatalf("現在HEAD一致0件が不正: %d %+v", code, zero)
+			}
+
+			// 現在HEADに複数記録を作成する（作成日時順に差をつける）。
+			for _, task := range []string{"新タスクZ", "新タスクA"} {
+				if result, code := Begin(dir, []string{"tracked.txt"}, false, task); code != 0 {
+					t.Fatalf("現在HEAD記録失敗: %d %+v", code, result)
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+
+			// 既定呼び出し（オプション未指定）は全4件・タスク名昇順・TotalCount/HasMore なし。
+			all, code := List(dir, Options{})
+			if code != 0 || len(all.Records) != 4 || all.TotalCount != nil || all.HasMore != nil {
+				t.Fatalf("既定一覧が不正: %d %+v", code, all)
+			}
+			if !all.Records[0].Default || all.Records[1].Task != "新タスクA" || all.Records[2].Task != "新タスクZ" || all.Records[3].Task != "旧タスクA" {
+				t.Fatalf("既定一覧の並び順が不正: %+v", all.Records)
+			}
+
+			// --current-head 単独は現在HEADの2件・タスク名昇順。
+			cur, code := List(dir, Options{CurrentHeadOnly: true})
+			if code != 0 || len(cur.Records) != 2 || cur.TotalCount != nil || cur.HasMore != nil {
+				t.Fatalf("現在HEAD絞り込みが不正: %d %+v", code, cur)
+			}
+			if cur.Records[0].Task != "新タスクA" || cur.Records[1].Task != "新タスクZ" {
+				t.Fatalf("現在HEAD絞り込みの並び順が不正: %+v", cur.Records)
+			}
+
+			// --limit 単独は作成日時の新しい順で先頭2件（新タスクA → 新タスクZ）、TotalCount=4、HasMore=true。
+			limited, code := List(dir, Options{Limit: 2})
+			if code != 0 || len(limited.Records) != 2 || limited.TotalCount == nil || *limited.TotalCount != 4 || limited.HasMore == nil || !*limited.HasMore {
+				t.Fatalf("件数制限が不正: %d %+v", code, limited)
+			}
+			if limited.Records[0].Task != "新タスクA" || limited.Records[1].Task != "新タスクZ" {
+				t.Fatalf("件数制限の新しい順が不正: %+v", limited.Records)
+			}
+
+			// --limit が総件数以上なら HasMore=false。
+			notMore, code := List(dir, Options{Limit: 4})
+			if code != 0 || len(notMore.Records) != 4 || notMore.TotalCount == nil || *notMore.TotalCount != 4 || notMore.HasMore == nil || *notMore.HasMore {
+				t.Fatalf("件数上限ちょうどが不正: %d %+v", code, notMore)
+			}
+
+			// --current-head と --limit の併用。
+			both, code := List(dir, Options{CurrentHeadOnly: true, Limit: 1})
+			if code != 0 || len(both.Records) != 1 || both.Records[0].Task != "新タスクA" || both.TotalCount == nil || *both.TotalCount != 2 || both.HasMore == nil || !*both.HasMore {
+				t.Fatalf("併用結果が不正: %d %+v", code, both)
+			}
+
+			// 負の Limit は 64。
+			neg, code := List(dir, Options{Limit: -1})
+			if code != 64 || neg.Status != "invalid_arguments" {
+				t.Fatalf("負の件数制限を拒否しませんでした: %d %+v", code, neg)
+			}
+
+			// 破損記録がある場合は絞り込みや件数制限で隠さず終了コード2。
+			write(t, dir, stateName+"/"+recordName, "{")
+			for _, opts := range []Options{{CurrentHeadOnly: true}, {Limit: 1}, {CurrentHeadOnly: true, Limit: 1}} {
+				broken, code := List(dir, opts)
+				if code != 2 || broken.Status != "unknown" || len(broken.Records) != 0 || len(broken.Issues) == 0 {
+					t.Fatalf("破損記録を絞り込み/件数制限で隠しました (%+v): %d %+v", opts, code, broken)
+				}
+			}
+		})
+	}
+}
+
+func TestListCurrentHeadBeforeFirstCommit(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	testGit(t, dir, "init", "-q", "--initial-branch=main")
+	testGit(t, dir, "config", "core.autocrlf", "false")
+	write(t, dir, "new.txt", "初回前")
+	if res, code := Begin(dir, []string{"new.txt"}, false, "初回前タスク"); code != 0 {
+		t.Fatalf("初回コミット前の記録失敗: %d %+v", code, res)
+	}
+	listed, code := List(dir, Options{CurrentHeadOnly: true})
+	if code != 0 || len(listed.Records) != 1 || listed.Records[0].Task != "初回前タスク" {
+		t.Fatalf("初回コミット前の現在HEAD一致が不正: %d %+v", code, listed)
 	}
 }

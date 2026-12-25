@@ -3,6 +3,7 @@ package baseline
 import (
 	"errors"
 	"sort"
+	"time"
 )
 
 // RecordSummary は記録の選択に使う情報であり、現在の照合結果を表さない。
@@ -21,12 +22,20 @@ type ListResult struct {
 	Status        string          `json:"status"`
 	Root          string          `json:"root"`
 	Records       []RecordSummary `json:"records"`
+	TotalCount    *int            `json:"total_count,omitempty"`
+	HasMore       *bool           `json:"has_more,omitempty"`
 	Issues        []Issue         `json:"issues"`
 }
 
-// List は開始記録だけを読み取り、現在のHEADやファイルとの照合は行わない。
+// List は開始記録だけを読み取り、対象ファイルとの照合は行わない。
+// CurrentHeadOnly が指定された場合だけ現在のHEADを取得して絞り込む。
 func List(dir string, options Options) (ListResult, int) {
 	result := ListResult{SchemaVersion: SchemaVersion, Tool: "workscope", Command: "list", Status: "unknown", Records: []RecordSummary{}, Issues: []Issue{}}
+	if options.Limit < 0 {
+		result.Status = "invalid_arguments"
+		result.Issues = append(result.Issues, Issue{Code: "invalid_arguments", Message: "--limit には1以上の整数を指定してください。"})
+		return result, 64
+	}
 	err := func() error {
 		r, err := openRepositoryWithOptions(dir, options)
 		if err != nil {
@@ -34,11 +43,36 @@ func List(dir string, options Options) (ListResult, int) {
 		}
 		defer r.fs.Close()
 		result.Root = r.root
-		_, records, err := r.existingRecords("")
+		state, err := r.existingWithCache("", nil)
 		if err != nil {
 			return err
 		}
-		sort.Slice(records, func(i, j int) bool { return records[i].Task < records[j].Task })
+		records := state.records
+		if options.CurrentHeadOnly {
+			currentHead, err := r.head()
+			if err != nil {
+				return err
+			}
+			filtered := make([]RecordSummary, 0, len(records))
+			for _, rec := range records {
+				if state.verified[RecordName(rec.Task)].head == currentHead {
+					filtered = append(filtered, rec)
+				}
+			}
+			records = filtered
+		}
+		if options.Limit > 0 {
+			sortRecordsNewestFirst(records)
+			total := len(records)
+			hasMore := total > options.Limit
+			if hasMore {
+				records = records[:options.Limit]
+			}
+			result.TotalCount = &total
+			result.HasMore = &hasMore
+		} else {
+			sort.Slice(records, func(i, j int) bool { return records[i].Task < records[j].Task })
+		}
 		result.Records = records
 		result.Status = "listed"
 		return nil
@@ -53,4 +87,30 @@ func List(dir string, options Options) (ListResult, int) {
 		return result, 64
 	}
 	return result, 2
+}
+
+func sortRecordsNewestFirst(records []RecordSummary) {
+	times := make([]time.Time, len(records))
+	for i, rec := range records {
+		times[i], _ = time.Parse(time.RFC3339Nano, rec.CreatedAt)
+	}
+	order := make([]int, len(records))
+	for i := range order {
+		order[i] = i
+	}
+	sort.Slice(order, func(i, j int) bool {
+		a, b := order[i], order[j]
+		if !times[a].Equal(times[b]) {
+			return times[a].After(times[b])
+		}
+		if records[a].Task != records[b].Task {
+			return records[a].Task < records[b].Task
+		}
+		return records[a].BaselineID < records[b].BaselineID
+	})
+	sorted := make([]RecordSummary, len(records))
+	for i, idx := range order {
+		sorted[i] = records[idx]
+	}
+	copy(records, sorted)
 }

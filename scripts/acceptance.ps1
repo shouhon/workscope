@@ -667,6 +667,30 @@ public static class WorkscopeTrustAcceptance {
             $null = Invoke-JSON $subdirectory @('check', '--task', $bracketExtendTask, '--include-ignored', $badWildcard, '--no-progress') 64 'invalid_arguments'
         }
 
+        # list --current-head / --limit と begin --allow-from / --allow-from-default を確認する（Issue #27・#28）。
+        $beforeFilter = Get-ProtectedState $directory
+        $defaultList = Invoke-Captured $executable $subdirectory @('list', '--json')
+        $defaultListData = ConvertFrom-Json -InputObject $defaultList.Text -AsHashtable
+        Assert-Acceptance ($defaultList.Code -eq 0 -and -not $defaultListData.ContainsKey('total_count') -and
+            -not $defaultListData.ContainsKey('has_more')) "$mode の既定 list --json の互換性が崩れました。"
+        $curHeadList = Invoke-Captured $executable $subdirectory @('list', '--current-head', '--limit', '1', '--json')
+        $curHeadData = ConvertFrom-Json -InputObject $curHeadList.Text -AsHashtable
+        Assert-Acceptance ($curHeadList.Code -eq 0 -and $curHeadData.status -ceq 'listed' -and
+            $curHeadData.records.Count -eq 1 -and $curHeadData.total_count -ge 1 -and
+            $curHeadData.ContainsKey('has_more')) "$mode の list --current-head --limit が不正です。"
+        Assert-Acceptance ($beforeFilter -ceq (Get-ProtectedState $directory)) "$mode の list 絞り込みが既存状態を変更しました。"
+        $badLimit = Invoke-Captured $executable $subdirectory @('list', '--limit', '0', '--json')
+        Assert-Acceptance ($badLimit.Code -eq 64) "$mode の list --limit 0 を64で拒否できません。"
+
+        $inherited = Invoke-JSON $subdirectory @('begin', '--task', '引き継ぎ確認', '--allow-from', $bracketTask, '--allow', 'Src', '--no-progress') 0 'recorded'
+        Assert-Acceptance ($inherited.Data.coverage.complete -and $inherited.Data.task -ceq '引き継ぎ確認' -and
+            -not $inherited.Data.ContainsKey('scope_extensions')) "$mode の begin --allow-from が不正です。"
+        $inheritedDefault = Invoke-JSON $subdirectory @('begin', '--task', '既定引き継ぎ確認', '--allow-from-default', '--no-progress') 0 'recorded'
+        Assert-Acceptance ($inheritedDefault.Data.coverage.complete) "$mode の begin --allow-from-default が不正です。"
+        $missingFrom = Invoke-JSON $subdirectory @('begin', '--task', '参照元不在確認', '--allow-from', '存在しない参照元', '--no-progress') 2 'unknown'
+        Assert-Acceptance ($missingFrom.Data.issues[0].code -ceq 'baseline_missing') "$mode の参照元不在が baseline_missing (2) になりません。"
+        $null = Invoke-JSON $subdirectory @('begin', '--extend', '--task', '引き継ぎ確認', '--allow-from', $bracketTask, '--reason', '併用禁止', '--no-progress') 64 'invalid_arguments'
+
         Write-Fixture $directory '.workscope/baseline.json' '{'
         $before = Get-ProtectedState $directory
         $null = Invoke-JSON $subdirectory @('check') 2 'unknown'
@@ -674,6 +698,8 @@ public static class WorkscopeTrustAcceptance {
         $brokenList = Invoke-Captured $executable $subdirectory @('list', '--json')
         $brokenData = ConvertFrom-Json -InputObject $brokenList.Text -AsHashtable
         Assert-Acceptance ($brokenList.Code -eq 2 -and $brokenData.status -ceq 'unknown' -and $brokenData.issues.Count -gt 0) "$mode の破損を正常な空一覧にしました。"
+        $brokenFiltered = Invoke-Captured $executable $subdirectory @('list', '--current-head', '--limit', '1', '--json')
+        Assert-Acceptance ($brokenFiltered.Code -eq 2) "$mode の破損を list --current-head --limit で隠しました。"
         Assert-Acceptance ($before -ceq (Get-ProtectedState $directory)) "$mode の破損した開始記録を変更しました。"
         $mode
     } -ThrottleLimit 2 -AsJob

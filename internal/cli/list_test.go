@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"workscope/internal/baseline"
 	"workscope/internal/cli"
@@ -57,6 +58,102 @@ func TestListOutputAndArguments(t *testing.T) {
 	stderr.Reset()
 	if code := cli.RunIn(dir, []string{"list", "--json"}, &stdout, &stderr); code != 2 || !strings.Contains(stdout.String(), `"status":"unknown"`) || !strings.Contains(stdout.String(), `"code":"foreign_state"`) {
 		t.Fatalf("破損を正常な空一覧にしました: %d %s %s", code, &stdout, &stderr)
+	}
+}
+
+func TestListCurrentHeadAndLimitCLI(t *testing.T) {
+	t.Parallel()
+	dir := summaryRepo(t)
+	runSummary(t, dir, []string{"begin", "--allow", "input.txt"}, 0)
+	time.Sleep(5 * time.Millisecond)
+	runSummary(t, dir, []string{"begin", "--task", "旧タスク", "--allow", "input.txt"}, 0)
+	time.Sleep(5 * time.Millisecond)
+
+	// HEAD を進める。
+	if err := os.WriteFile(filepath.Join(dir, "input.txt"), []byte("次のコミット"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	summaryGit(t, dir, "add", "input.txt")
+	summaryGit(t, dir, "-c", "user.name=workscope-test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "second")
+
+	runSummary(t, dir, []string{"begin", "--task", "新タスク1", "--allow", "input.txt"}, 0)
+	time.Sleep(5 * time.Millisecond)
+	runSummary(t, dir, []string{"begin", "--task", "新タスク2", "--allow", "input.txt"}, 0)
+
+	// 既定 JSON には total_count / has_more が含まれない（後方互換）。
+	var stdout, stderr bytes.Buffer
+	if code := cli.RunIn(dir, []string{"list", "--json"}, &stdout, &stderr); code != 0 || stderr.Len() != 0 {
+		t.Fatalf("既定 list --json 失敗: %d %s %s", code, &stdout, &stderr)
+	}
+	if strings.Contains(stdout.String(), `"total_count"`) || strings.Contains(stdout.String(), `"has_more"`) {
+		t.Fatalf("既定 list --json に不要項目が含まれました: %s", &stdout)
+	}
+
+	// --current-head --limit 1 --json
+	stdout.Reset()
+	if code := cli.RunIn(dir, []string{"list", "--current-head", "--limit", "1", "--json"}, &stdout, &stderr); code != 0 || stderr.Len() != 0 {
+		t.Fatalf("--current-head --limit 1 --json 失敗: %d %s %s", code, &stdout, &stderr)
+	}
+	var filtered baseline.ListResult
+	if err := json.Unmarshal(stdout.Bytes(), &filtered); err != nil {
+		t.Fatal(err)
+	}
+	if len(filtered.Records) != 1 || filtered.Records[0].Task != "新タスク2" || filtered.TotalCount == nil || *filtered.TotalCount != 2 || filtered.HasMore == nil || !*filtered.HasMore {
+		t.Fatalf("--current-head --limit 1 のJSON結果が不正: %+v", filtered)
+	}
+
+	// --limit=2 の通常表示
+	stdout.Reset()
+	if code := cli.RunIn(dir, []string{"list", "--limit=2"}, &stdout, &stderr); code != 0 || stderr.Len() != 0 {
+		t.Fatalf("--limit=2 通常表示失敗: %d %s %s", code, &stdout, &stderr)
+	}
+	if !strings.Contains(stdout.String(), "2件 / 全4件") || !strings.Contains(stdout.String(), "ほか 2件あります") || !strings.Contains(stdout.String(), "一覧は照合結果ではありません") {
+		t.Fatalf("--limit=2 通常表示の内容が不正: %s", &stdout)
+	}
+
+	// --current-head 単独の通常表示
+	stdout.Reset()
+	if code := cli.RunIn(dir, []string{"list", "--current-head"}, &stdout, &stderr); code != 0 || stderr.Len() != 0 {
+		t.Fatalf("--current-head 通常表示失敗: %d %s %s", code, &stdout, &stderr)
+	}
+	if !strings.Contains(stdout.String(), "現在のHEADに一致") || !strings.Contains(stdout.String(), "2件") {
+		t.Fatalf("--current-head 通常表示の内容が不正: %s", &stdout)
+	}
+
+	// 引数誤りはすべて 64。
+	for _, bad := range [][]string{
+		{"--limit"},
+		{"--limit="},
+		{"--limit", "0"},
+		{"--limit", "-1"},
+		{"--limit", "+1"},
+		{"--limit", "abc"},
+		{"--limit", "1", "--limit", "2"},
+		{"--limit", "--json"},
+	} {
+		stdout.Reset()
+		stderr.Reset()
+		args := append([]string{"list", "--json"}, bad...)
+		if code := cli.RunIn(dir, args, &stdout, &stderr); code != 64 || !strings.Contains(stdout.String(), `"status":"invalid_arguments"`) {
+			t.Fatalf("引数誤り %v が 64 になりません: %d %s %s", bad, code, &stdout, &stderr)
+		}
+	}
+
+	// 破損記録がある場合は --current-head --limit 1 でも隠さず 2。
+	if err := os.WriteFile(filepath.Join(dir, ".workscope", "baseline.json"), []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := cli.RunIn(dir, []string{"list", "--current-head", "--limit", "1", "--json"}, &stdout, &stderr); code != 2 || !strings.Contains(stdout.String(), `"code":"foreign_state"`) {
+		t.Fatalf("破損記録を絞り込みで隠しました: %d %s %s", code, &stdout, &stderr)
+	}
+
+	// list --help に新オプションが記載されていること。
+	stdout.Reset()
+	stderr.Reset()
+	if code := cli.RunIn(dir, []string{"list", "--help"}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "--current-head") || !strings.Contains(stdout.String(), "--limit") {
+		t.Fatalf("list --help に新オプションがありません: %d %s", code, &stdout)
 	}
 }
 

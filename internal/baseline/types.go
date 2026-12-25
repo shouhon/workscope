@@ -15,10 +15,14 @@ type Issue struct {
 
 // Options は今回の実行の指定。Gitの信頼設定は開始記録へ保存しない。
 type Options struct {
-	TrustRepository string
-	Extend          bool
-	Reason          string
-	IncludeIgnored  []string
+	TrustRepository  string
+	Extend           bool
+	Reason           string
+	IncludeIgnored   []string
+	CurrentHeadOnly  bool
+	Limit            int
+	AllowFrom        string
+	AllowFromDefault bool
 }
 
 type Coverage struct {

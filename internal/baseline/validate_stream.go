@@ -11,13 +11,13 @@ import (
 )
 
 // validateRecordStream は選択対象外の開始記録を構造体割り当て・リフレクションなしで高速検証し、
-// RecordSummary だけを取り出す。未知形式・履歴付き・キー順不同など通常形以外は handled=false を返し、
+// RecordSummary と開始時 HEAD だけを取り出す。未知形式・履歴付き・キー順不同など通常形以外は handled=false を返し、
 // 既存の json.Decoder + validRecord へ安全にフォールバックする。
-func (r *repository) validateRecordStream(data []byte, expectedName string) (RecordSummary, bool) {
+func (r *repository) validateRecordStream(data []byte, expectedName string) (RecordSummary, string, bool) {
 	dec := jsontext.NewDecoder(bytes.NewReader(data))
 	tok, err := dec.ReadToken()
 	if err != nil || tok.Kind() != '{' {
-		return RecordSummary{}, false
+		return RecordSummary{}, "", false
 	}
 
 	validPath := func(name string) bool {
@@ -41,6 +41,7 @@ func (r *repository) validateRecordStream(data []byte, expectedName string) (Rec
 		id         string
 		task       string
 		createdAt  string
+		head       string
 		allowCount int
 		filePaths  []string
 	)
@@ -48,137 +49,137 @@ func (r *repository) validateRecordStream(data []byte, expectedName string) (Rec
 	for dec.PeekKind() != '}' {
 		kTok, err := dec.ReadToken()
 		if err != nil || kTok.Kind() != '"' {
-			return RecordSummary{}, false
+			return RecordSummary{}, "", false
 		}
 		switch kTok.String() {
 		case "schema_version":
 			if seenSchema {
-				return RecordSummary{}, false
+				return RecordSummary{}, "", false
 			}
 			vTok, err := dec.ReadToken()
 			if err != nil || vTok.Kind() != '0' || vTok.String() != "1" {
-				return RecordSummary{}, false
+				return RecordSummary{}, "", false
 			}
 			seenSchema = true
 		case "tool":
 			if seenTool {
-				return RecordSummary{}, false
+				return RecordSummary{}, "", false
 			}
 			vTok, err := dec.ReadToken()
 			if err != nil || vTok.Kind() != '"' || vTok.String() != "workscope" {
-				return RecordSummary{}, false
+				return RecordSummary{}, "", false
 			}
 			seenTool = true
 		case "baseline_id":
 			if seenID {
-				return RecordSummary{}, false
+				return RecordSummary{}, "", false
 			}
 			vTok, err := dec.ReadToken()
 			if err != nil || vTok.Kind() != '"' {
-				return RecordSummary{}, false
+				return RecordSummary{}, "", false
 			}
 			id = vTok.String()
 			if !hexValue(id, 32) {
-				return RecordSummary{}, false
+				return RecordSummary{}, "", false
 			}
 			seenID = true
 		case "task":
 			if seenTask {
-				return RecordSummary{}, false
+				return RecordSummary{}, "", false
 			}
 			vTok, err := dec.ReadToken()
 			if err != nil || vTok.Kind() != '"' {
-				return RecordSummary{}, false
+				return RecordSummary{}, "", false
 			}
 			task = vTok.String()
 			seenTask = true
 		case "root":
 			if seenRoot {
-				return RecordSummary{}, false
+				return RecordSummary{}, "", false
 			}
 			vTok, err := dec.ReadToken()
 			if err != nil || vTok.Kind() != '"' || vTok.String() != r.root {
-				return RecordSummary{}, false
+				return RecordSummary{}, "", false
 			}
 			seenRoot = true
 		case "created_at":
 			if seenCreatedAt {
-				return RecordSummary{}, false
+				return RecordSummary{}, "", false
 			}
 			vTok, err := dec.ReadToken()
 			if err != nil || vTok.Kind() != '"' {
-				return RecordSummary{}, false
+				return RecordSummary{}, "", false
 			}
 			createdAt = vTok.String()
 			if _, err := time.Parse(time.RFC3339Nano, createdAt); err != nil {
-				return RecordSummary{}, false
+				return RecordSummary{}, "", false
 			}
 			seenCreatedAt = true
 		case "head":
 			if seenHead {
-				return RecordSummary{}, false
+				return RecordSummary{}, "", false
 			}
 			vTok, err := dec.ReadToken()
 			if err != nil || vTok.Kind() != '"' {
-				return RecordSummary{}, false
+				return RecordSummary{}, "", false
 			}
-			head := vTok.String()
+			head = vTok.String()
 			if head != "" && !hexValue(head, 40, 64) {
-				return RecordSummary{}, false
+				return RecordSummary{}, "", false
 			}
 			seenHead = true
 		case "allow":
 			if seenAllow {
-				return RecordSummary{}, false
+				return RecordSummary{}, "", false
 			}
 			n, ok := validateAllowStream(dec, validPath)
 			if !ok {
-				return RecordSummary{}, false
+				return RecordSummary{}, "", false
 			}
 			allowCount = n
 			seenAllow = true
 		case "coverage":
 			if seenCoverage || !validateDefaultCoverageStream(dec) {
-				return RecordSummary{}, false
+				return RecordSummary{}, "", false
 			}
 			seenCoverage = true
 		case "preexisting_changes":
 			if seenPreexisting || !validatePreexistingStream(dec, validPath) {
-				return RecordSummary{}, false
+				return RecordSummary{}, "", false
 			}
 			seenPreexisting = true
 		case "files":
 			if seenFiles {
-				return RecordSummary{}, false
+				return RecordSummary{}, "", false
 			}
 			paths, ok := validateFilesStream(dec, validPath)
 			if !ok {
-				return RecordSummary{}, false
+				return RecordSummary{}, "", false
 			}
 			filePaths = paths
 			seenFiles = true
 		case "index":
 			if seenIndex || !seenFiles || !validateIndexStream(dec, validPath, filePaths) {
-				return RecordSummary{}, false
+				return RecordSummary{}, "", false
 			}
 			seenIndex = true
 		default:
 			// initial_allow / scope_extensions や未知キーは既存の厳密デコーダへ委ねる。
-			return RecordSummary{}, false
+			return RecordSummary{}, "", false
 		}
 	}
 
 	if tok, err := dec.ReadToken(); err != nil || tok.Kind() != '}' {
-		return RecordSummary{}, false
+		return RecordSummary{}, "", false
 	}
 	if _, err := dec.ReadToken(); err != io.EOF {
-		return RecordSummary{}, false
+		return RecordSummary{}, "", false
 	}
 	if !seenSchema || !seenTool || !seenID || !seenRoot || !seenCreatedAt || !seenAllow || !seenCoverage || !seenPreexisting || !seenFiles || !seenIndex {
-		return RecordSummary{}, false
+		return RecordSummary{}, "", false
 	}
 	if !validTask(task) || RecordName(task) != expectedName {
-		return RecordSummary{}, false
+		return RecordSummary{}, "", false
 	}
 	return RecordSummary{
 		Task:       task,
@@ -186,7 +187,7 @@ func (r *repository) validateRecordStream(data []byte, expectedName string) (Rec
 		BaselineID: id,
 		CreatedAt:  createdAt,
 		AllowCount: allowCount,
-	}, true
+	}, head, true
 }
 
 func validateAllowStream(dec *jsontext.Decoder, validPath func(string) bool) (int, bool) {

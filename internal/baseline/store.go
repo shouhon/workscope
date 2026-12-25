@@ -67,15 +67,17 @@ func (r *repository) existingRecords(task string) ([]byte, []RecordSummary, erro
 type verifiedRecord struct {
 	digest  [32]byte
 	summary RecordSummary
+	head    string
 }
 
 type stateSnapshot struct {
-	data      []byte
-	record    *Record
-	records   []RecordSummary
-	verified  map[string]verifiedRecord
-	directory os.FileInfo
-	handle    *os.File
+	data         []byte
+	record       *Record
+	sourceRecord *Record
+	records      []RecordSummary
+	verified     map[string]verifiedRecord
+	directory    os.FileInfo
+	handle       *os.File
 }
 
 // handle から一覧を一度だけ読み、保存処理が終わるまで実体を保持する。
@@ -122,6 +124,14 @@ func (r *repository) loadState(task string, allowEmpty bool) (stateSnapshot, err
 	return r.loadStateWithCache(task, allowEmpty, nil, true)
 }
 
+func (r *repository) loadStateWithSource(task string, allowEmpty bool, sourceTask string, decodeSource bool) (stateSnapshot, error) {
+	dir, err := r.openStateDirectory()
+	if err != nil || dir.handle == nil {
+		return stateSnapshot{records: []RecordSummary{}}, err
+	}
+	return r.loadOpenedStateWithSource(dir, task, allowEmpty, nil, true, sourceTask, decodeSource)
+}
+
 func (r *repository) loadStateWithCache(task string, allowEmpty bool, cache map[string]verifiedRecord, decodeTarget bool) (stateSnapshot, error) {
 	dir, err := r.openStateDirectory()
 	if err != nil || dir.handle == nil {
@@ -131,6 +141,10 @@ func (r *repository) loadStateWithCache(task string, allowEmpty bool, cache map[
 }
 
 func (r *repository) loadOpenedState(dir stateDirectory, task string, allowEmpty bool, cache map[string]verifiedRecord, decodeTarget bool) (stateSnapshot, error) {
+	return r.loadOpenedStateWithSource(dir, task, allowEmpty, cache, decodeTarget, "", false)
+}
+
+func (r *repository) loadOpenedStateWithSource(dir stateDirectory, task string, allowEmpty bool, cache map[string]verifiedRecord, decodeTarget bool, sourceTask string, decodeSource bool) (stateSnapshot, error) {
 	if dir.root != nil {
 		defer dir.root.Close()
 	}
@@ -147,7 +161,7 @@ func (r *repository) loadOpenedState(dir stateDirectory, task string, allowEmpty
 	if err := r.verifyStateDirectory(state.directory); err != nil {
 		return state, err
 	}
-	state.data, state.record, state.records, state.verified, err = r.readState(dir, task, false, allowEmpty, "", cache, decodeTarget)
+	state.data, state.record, state.sourceRecord, state.records, state.verified, err = r.readState(dir, task, false, allowEmpty, "", cache, decodeTarget, sourceTask, decodeSource)
 	if err == nil {
 		err = r.verifyStateDirectory(state.directory)
 	}
@@ -191,13 +205,13 @@ func readRegularStateFile(dir stateDirectory, name string) ([]byte, error) {
 }
 
 // 保存時だけ、自分が作成したロックと一時ファイルを検査対象から除く。
-func (r *repository) readState(dir stateDirectory, task string, locked, allowEmpty bool, temporary string, cache map[string]verifiedRecord, decodeTarget bool) ([]byte, *Record, []RecordSummary, map[string]verifiedRecord, error) {
+func (r *repository) readState(dir stateDirectory, task string, locked, allowEmpty bool, temporary string, cache map[string]verifiedRecord, decodeTarget bool, sourceTask string, decodeSource bool) ([]byte, *Record, *Record, []RecordSummary, map[string]verifiedRecord, error) {
 	children, err := dir.handle.ReadDir(-1)
 	if err != nil {
-		return nil, nil, nil, nil, stateFailure("state_unreadable", "list_state", "状態保存先の一覧を読み取れません。", stateName, err)
+		return nil, nil, nil, nil, nil, stateFailure("state_unreadable", "list_state", "状態保存先の一覧を読み取れません。", stateName, err)
 	}
 	if len(children) == 0 && !allowEmpty {
-		return nil, nil, nil, nil, fail("foreign_state", "既存の .workscope は空で、workscope用の開始記録を確認できません。保存先は変更していません。通常の空ディレクトリは begin --allow <対象> で利用できます。次の編集前に begin を実行し、成功を確認してください。編集後に作った記録で過去の変更を検証済みにしないでください。", stateName)
+		return nil, nil, nil, nil, nil, fail("foreign_state", "既存の .workscope は空で、workscope用の開始記録を確認できません。保存先は変更していません。通常の空ディレクトリは begin --allow <対象> で利用できます。次の編集前に begin を実行し、成功を確認してください。編集後に作った記録で過去の変更を検証済みにしないでください。", stateName)
 	}
 	sort.Slice(children, func(i, j int) bool { return children[i].Name() < children[j].Name() })
 	names := make([]string, 0, len(children))
@@ -207,25 +221,30 @@ func (r *repository) readState(dir stateDirectory, task string, locked, allowEmp
 			continue
 		}
 		if name != recordName && !(strings.HasPrefix(name, "task-") && strings.HasSuffix(name, ".json") && hexValue(strings.TrimSuffix(strings.TrimPrefix(name, "task-"), ".json"), 64)) {
-			return nil, nil, nil, nil, fail("foreign_state", "状態保存先に開始記録以外のファイルがあります。既存の内容を確認してください。", stateName)
+			return nil, nil, nil, nil, nil, fail("foreign_state", "状態保存先に開始記録以外のファイルがあります。既存の内容を確認してください。", stateName)
 		}
 		if !child.Type().IsRegular() {
-			return nil, nil, nil, nil, fail("foreign_state", "workscopeの正常な開始記録を確認できません。", stateName+"/"+name)
+			return nil, nil, nil, nil, nil, fail("foreign_state", "workscopeの正常な開始記録を確認できません。", stateName+"/"+name)
 		}
 		names = append(names, name)
 	}
 	if len(names) == 0 {
 		if !allowEmpty {
-			return nil, nil, nil, nil, fail("foreign_state", "workscopeの正常な開始記録を確認できません。", stateName)
+			return nil, nil, nil, nil, nil, fail("foreign_state", "workscopeの正常な開始記録を確認できません。", stateName)
 		}
-		return nil, nil, []RecordSummary{}, map[string]verifiedRecord{}, nil
+		return nil, nil, nil, []RecordSummary{}, map[string]verifiedRecord{}, nil
 	}
 	targetName := RecordName(task)
+	sourceName := ""
+	if decodeSource {
+		sourceName = RecordName(sourceTask)
+	}
 	type itemResult struct {
-		selected []byte
-		record   *Record
-		verified verifiedRecord
-		err      error
+		selected     []byte
+		record       *Record
+		sourceRecord *Record
+		verified     verifiedRecord
+		err          error
 	}
 	results := make([]itemResult, len(names))
 	process := func(idx int) {
@@ -236,17 +255,18 @@ func (r *repository) readState(dir stateDirectory, task string, locked, allowEmp
 			return
 		}
 		digest := sha256.Sum256(data)
-		if cached, ok := cache[name]; ok && cached.digest == digest {
-			results[idx].verified = cached
-			if name == targetName {
-				results[idx].selected = data
-			}
-			return
-		}
 		isTarget := decodeTarget && name == targetName
-		if !isTarget {
-			if summary, ok := r.validateRecordStream(data, name); ok {
-				results[idx].verified = verifiedRecord{digest: digest, summary: summary}
+		isSource := decodeSource && name == sourceName
+		if !isTarget && !isSource {
+			if cached, ok := cache[name]; ok && cached.digest == digest {
+				results[idx].verified = cached
+				if name == targetName {
+					results[idx].selected = data
+				}
+				return
+			}
+			if summary, head, ok := r.validateRecordStream(data, name); ok {
+				results[idx].verified = verifiedRecord{digest: digest, summary: summary, head: head}
 				if name == targetName {
 					results[idx].selected = data
 				}
@@ -263,13 +283,17 @@ func (r *repository) readState(dir stateDirectory, task string, locked, allowEmp
 			return
 		}
 		summary := RecordSummary{Task: record.Task, Default: record.Task == "", BaselineID: record.ID, CreatedAt: record.CreatedAt, AllowCount: len(record.Allow)}
-		results[idx].verified = verifiedRecord{digest: digest, summary: summary}
+		results[idx].verified = verifiedRecord{digest: digest, summary: summary, head: record.Head}
 		if name == targetName {
 			results[idx].selected = data
 			if decodeTarget {
 				recCopy := record
 				results[idx].record = &recCopy
 			}
+		}
+		if isSource {
+			recCopy := record
+			results[idx].sourceRecord = &recCopy
 		}
 	}
 	workers := workerLimit(len(names))
@@ -297,20 +321,24 @@ func (r *repository) readState(dir stateDirectory, task string, locked, allowEmp
 	}
 	var selected []byte
 	var selectedRecord *Record
+	var sourceRecord *Record
 	records := make([]RecordSummary, 0, len(names))
 	verified := make(map[string]verifiedRecord, len(names))
 	for i, res := range results {
 		if res.err != nil {
-			return nil, nil, nil, nil, res.err
+			return nil, nil, nil, nil, nil, res.err
 		}
 		if res.selected != nil {
 			selected = res.selected
 			selectedRecord = res.record
 		}
+		if res.sourceRecord != nil {
+			sourceRecord = res.sourceRecord
+		}
 		records = append(records, res.verified.summary)
 		verified[names[i]] = res.verified
 	}
-	return selected, selectedRecord, records, verified, nil
+	return selected, selectedRecord, sourceRecord, records, verified, nil
 }
 
 func (r *repository) save(record Record, previous stateSnapshot) error {
@@ -365,7 +393,7 @@ func (r *repository) save(record Record, previous stateSnapshot) error {
 			return stateFailure("state_changed", "open_identity", "保存前に状態保存先を再確認できません。", stateName, err)
 		}
 		defer handle.Close()
-		current, _, records, _, err := r.readState(stateDirectory{dir, handle}, record.Task, true, len(previous.records) == 0, temporary, previous.verified, false)
+		current, _, _, records, _, err := r.readState(stateDirectory{dir, handle}, record.Task, true, len(previous.records) == 0, temporary, previous.verified, false, "", false)
 		if err != nil || !bytes.Equal(current, previous.data) || len(previous.records) == 0 && len(records) != 0 {
 			return stateChanged("state_changed", "保存前に開始記録か状態保存先が変化したか、読み取れなくなりました。", stateName+"/"+name, err)
 		}
@@ -426,10 +454,29 @@ func BeginWithOptions(dir string, names []string, replace bool, task string, opt
 		result.Issues = append(result.Issues, Issue{Code: "invalid_task", Message: invalidTaskMessage})
 		return result, 64
 	}
-	if len(names) == 0 {
+	hasAllowFrom := options.AllowFrom != "" || options.AllowFromDefault
+	if options.AllowFrom != "" && options.AllowFromDefault {
 		result.Status = "invalid_arguments"
 		result.Coverage.Complete = false
-		result.Issues = append(result.Issues, Issue{Code: "missing_allow", Message: "--allow を1つ以上指定してください。"})
+		result.Issues = append(result.Issues, Issue{Code: "invalid_arguments", Message: "--allow-from と --allow-from-default は併用できません。"})
+		return result, 64
+	}
+	if options.AllowFrom != "" && !validTask(options.AllowFrom) {
+		result.Status = "invalid_arguments"
+		result.Coverage.Complete = false
+		result.Issues = append(result.Issues, Issue{Code: "invalid_task", Message: invalidTaskMessage})
+		return result, 64
+	}
+	if options.Extend && hasAllowFrom {
+		result.Status = "invalid_arguments"
+		result.Coverage.Complete = false
+		result.Issues = append(result.Issues, Issue{Code: "invalid_arguments", Message: "--extend と --allow-from / --allow-from-default は併用できません。"})
+		return result, 64
+	}
+	if len(names) == 0 && !hasAllowFrom {
+		result.Status = "invalid_arguments"
+		result.Coverage.Complete = false
+		result.Issues = append(result.Issues, Issue{Code: "missing_allow", Message: "--allow を1つ以上指定してください。--allow-from または --allow-from-default で既存記録の許容パスを引き継ぐこともできます。"})
 		return result, 64
 	}
 	if options.Extend && (replace || !validReason(options.Reason)) || !options.Extend && options.Reason != "" {
@@ -447,18 +494,56 @@ func BeginWithOptions(dir string, names []string, replace bool, task string, opt
 		}
 		defer r.fs.Close()
 		result.Root = r.root
-		progress.stage("許容範囲の確認")
-		allow, err := r.normalizeAllow(names)
-		if err != nil {
-			return err
-		}
-		progress.stage("開始記録の確認")
-		previous, err := r.loadState(task, !options.Extend)
-		if previous.handle != nil {
-			defer previous.handle.Close()
-		}
-		if err != nil {
-			return err
+		effectiveNames := names
+		var allow []Allowed
+		var previous stateSnapshot
+		if hasAllowFrom {
+			if len(names) > 0 {
+				progress.stage("許容範囲の確認")
+				if _, err := r.normalizeAllow(names); err != nil {
+					return err
+				}
+			}
+			sourceTask := options.AllowFrom
+			if options.AllowFromDefault {
+				sourceTask = ""
+			}
+			progress.stage("開始記録の確認")
+			previous, err = r.loadStateWithSource(task, false, sourceTask, true)
+			if previous.handle != nil {
+				defer previous.handle.Close()
+			}
+			if err != nil {
+				return err
+			}
+			if previous.sourceRecord == nil {
+				return fail("baseline_missing", "許容パスを引き継ぐ参照元の開始記録がありません。workscope list で保存済みの記録を確認してください。", stateName+"/"+RecordName(sourceTask))
+			}
+			// 参照元からは許容パス一覧だけを取り出し、開始状態・HEAD・ハッシュ・履歴は流用しない。
+			effectiveNames = make([]string, 0, len(previous.sourceRecord.Allow)+len(names))
+			for _, entry := range previous.sourceRecord.Allow {
+				effectiveNames = append(effectiveNames, entry.Path)
+			}
+			effectiveNames = append(effectiveNames, names...)
+			progress.stage("許容範囲の確認")
+			allow, err = r.normalizeAllow(effectiveNames)
+			if err != nil {
+				return err
+			}
+		} else {
+			progress.stage("許容範囲の確認")
+			allow, err = r.normalizeAllow(names)
+			if err != nil {
+				return err
+			}
+			progress.stage("開始記録の確認")
+			previous, err = r.loadState(task, !options.Extend)
+			if previous.handle != nil {
+				defer previous.handle.Close()
+			}
+			if err != nil {
+				return err
+			}
 		}
 		if options.Extend {
 			return r.extend(names, allow, task, options.Reason, previous, &result)
@@ -479,7 +564,7 @@ func BeginWithOptions(dir string, names []string, replace bool, task string, opt
 			return &failure{issue: snapshot.Issues[0]}
 		}
 		progress.stage("許容範囲の再確認")
-		confirmed, err := r.normalizeAllow(names)
+		confirmed, err := r.normalizeAllow(effectiveNames)
 		if err != nil {
 			return err
 		}
